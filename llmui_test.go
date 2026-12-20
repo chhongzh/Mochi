@@ -6,14 +6,18 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 )
 
-// fakeBackend is a chatBackend whose replies are canned; block makes it wait
-// for cancellation so a swap can be observed while it is mid-answer.
+const (
+	testLLMBase  = "http://127.0.0.1:8001/v1"
+	testLLMModel = "deepseek-v4.1-flash"
+)
+
 type fakeBackend struct {
 	name     string
 	reply    string
@@ -75,8 +79,6 @@ func waitChat(t *testing.T, c *chatController, want chatStatus) chatSnapshot {
 	}
 }
 
-// TestControllerSwapsBackendAtRuntime cancels an in-flight answer, routes the
-// next prompt to the new backend and keeps the conversation history.
 func TestControllerSwapsBackendAtRuntime(t *testing.T) {
 	first := &fakeBackend{name: "A", block: true, started: make(chan struct{})}
 	second := &fakeBackend{name: "B", reply: "<happy/>from B"}
@@ -123,7 +125,6 @@ func TestControllerSwapsBackendAtRuntime(t *testing.T) {
 		t.Fatalf("history = %+v, want user, user, assistant(B)", hist)
 	}
 
-	// Swapping while idle must not reset the view.
 	gen := c.Snapshot().Gen
 	c.SetBackend(&fakeBackend{name: "C"})
 	if s := c.Snapshot(); s.Gen != gen || s.Status != chatDone || s.Answer != "<happy/>from B" {
@@ -153,19 +154,6 @@ func TestBuildLLMBackend(t *testing.T) {
 	}
 	if _, err := buildLLMBackend("http://x/v1", "  ", ""); err == nil || !strings.Contains(err.Error(), "Model") {
 		t.Errorf("empty model error = %v", err)
-	}
-}
-
-func TestDefaultProviderIsLocal8001(t *testing.T) {
-	if defaultLLMBase != "http://127.0.0.1:8001/v1" {
-		t.Fatalf("defaultLLMBase = %q", defaultLLMBase)
-	}
-	if normalizeLLMBase(defaultLLMBase) != defaultLLMBase {
-		t.Fatalf("default base is not in normalized form")
-	}
-	b := newOpenAIBackend(defaultLLMBase, defaultLLMModel, "")
-	if b.Name() != "llm:"+defaultLLMModel || b.base != defaultLLMBase || !strings.HasPrefix(b.base, "http://127.0.0.1:8001") {
-		t.Fatalf("default backend = %+v", b)
 	}
 }
 
@@ -205,25 +193,28 @@ func TestFetchModels(t *testing.T) {
 }
 
 func TestFetchModelsLiveLocalProvider(t *testing.T) {
+	if os.Getenv("MOCHI_LIVE") != "1" {
+		t.Skip("set MOCHI_LIVE=1 to run live provider tests")
+	}
 	probe := &http.Client{Timeout: 500 * time.Millisecond}
-	resp, err := probe.Get(defaultLLMBase + "/models")
+	resp, err := probe.Get(testLLMBase + "/models")
 	if err != nil {
 		t.Skipf("local provider not reachable: %v", err)
 	}
 	resp.Body.Close()
-	ids, err := fetchModels(context.Background(), &http.Client{Timeout: 5 * time.Second}, defaultLLMBase, "")
+	ids, err := fetchModels(context.Background(), &http.Client{Timeout: 5 * time.Second}, testLLMBase, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	found := false
 	for _, id := range ids {
-		if id == defaultLLMModel {
+		if id == testLLMModel {
 			found = true
 		}
 	}
 	t.Logf("local provider models: %v", ids)
 	if !found {
-		t.Errorf("default model %q not listed in %v", defaultLLMModel, ids)
+		t.Errorf("default model %q not listed in %v", testLLMModel, ids)
 	}
 }
 
@@ -265,7 +256,6 @@ func TestPickModelAndSyncSel(t *testing.T) {
 	if p.sel != 2 || p.model != "qwen3.8-flash" {
 		t.Fatalf("out-of-range pick changed sel=%d model=%q", p.sel, p.model)
 	}
-	// typing a model by hand keeps the dropdown on the matching preset, or leaves it alone
 	p.model = "hy4-flash"
 	p.syncSel()
 	if p.sel != 0 {
@@ -295,14 +285,12 @@ func TestPollModels(t *testing.T) {
 		t.Fatalf("status = %q", a.ui.status)
 	}
 
-	// a result for a URL that is no longer in the draft is ignored
 	a.ui.results <- modelsResult{base: "http://elsewhere/v1", models: []string{"x"}}
 	a.pollModels()
 	if strings.Join(a.ui.models, ",") != "deepseek-v4.1-flash,qwen3.8-flash" {
 		t.Fatalf("stale result replaced the list: %v", a.ui.models)
 	}
 
-	// a failure for a different host drops the list that belonged to the old host
 	a.ui.base = "http://127.0.0.1:9/v1"
 	a.ui.results <- modelsResult{base: "http://127.0.0.1:9/v1", err: fmt.Errorf("connection refused")}
 	a.pollModels()
@@ -311,9 +299,6 @@ func TestPollModels(t *testing.T) {
 	}
 }
 
-// TestApplyLLMSwitchesEndpoint drives the panel's Apply path: the controller
-// moves off the old backend onto an OpenAI-compatible server built from the
-// draft, and the following prompt reaches that server with the drafted key.
 func TestApplyLLMSwitchesEndpoint(t *testing.T) {
 	var mu sync.Mutex
 	var gotPath, gotAuth string
@@ -344,11 +329,10 @@ func TestApplyLLMSwitchesEndpoint(t *testing.T) {
 	a.ui.models = []string{"test-model", "other"}
 	a.ui.modelsBase = normalizeLLMBase(a.ui.base)
 
-	// drafting a broken endpoint reports why and leaves the backend alone
 	a.ui.model = "   "
 	a.applyLLM()
-	if !strings.Contains(a.ui.status, "Apply failed") || a.ctrl.BackendName() != "old" {
-		t.Fatalf("empty model: status=%q backend=%q", a.ui.status, a.ctrl.BackendName())
+	if got := a.ctrl.BackendName(); got != "llm:test-model" {
+		t.Fatalf("blank model with a dropdown pick: backend=%q status=%q", got, a.ui.status)
 	}
 	a.ui.model = " test-model "
 

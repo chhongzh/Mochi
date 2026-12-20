@@ -5,16 +5,14 @@ import (
 	"unicode/utf8"
 )
 
-// Expression control is delegated to the chat model. The model writes inline
-// cue tags in its streamed answer:
+// The chat model writes inline cue tags in its streamed answer:
 //
 //	<emo name="happy"/>  or the shorthand  <happy/>
 //	<spin/> <bounce/> <burst/>
 //
 // splitCues removes the tags from the visible lyric text and records each cue
-// at its byte offset in that text; the lyric player fires the cue when the
-// karaoke clock reaches the word the tag precedes, so the face changes with
-// what is being sung rather than when the bytes arrived.
+// at its byte offset; the cue fires when the karaoke clock reaches the word
+// the tag precedes, not when the bytes arrived.
 
 type cueKind int
 
@@ -69,7 +67,7 @@ var cueGloss = map[string]string{
 }
 
 // cueTagBodies lists, in lowercase, every tag body the parser may hold back at
-// the end of an incomplete stream, without the surrounding angle brackets.
+// the end of an incomplete stream, without the angle brackets.
 var cueTagBodies = func() []string {
 	var out []string
 	add := func(s string) { out = append(out, strings.ToLower(s)) }
@@ -132,7 +130,7 @@ func isPartialTag(rest string) bool {
 
 // parseCueTag interprets the inside of <...>. isTag is true when the text is
 // cue markup that must be stripped; known is true when it names a valid state
-// or action (unknown or closing tags are stripped without effect).
+// or action (unknown and closing tags are stripped without effect).
 func parseCueTag(body string) (cue amCue, known, isTag bool) {
 	s := strings.TrimSpace(body)
 	if s == "" {
@@ -187,13 +185,10 @@ func parseCueTag(body string) (cue amCue, known, isTag bool) {
 
 func isWideCtx(r rune) bool { return isWideRune(r) || isCJKPunctRune(r) }
 
-// splitCues strips cue tags from raw while the answer is still streaming and
-// returns the visible text with the cues placed at their byte offsets in it.
-// The result is prefix-stable as raw grows: a trailing fragment that may still
-// become a tag is held back, and a space the model puts between a tag and CJK
-// text (a markup artifact, not a word gap) is dropped once both sides are
-// known. A space that would double an already emitted space, or lead the
-// text, is dropped as well.
+// splitCues strips cue tags while the answer is still streaming. The result is
+// prefix-stable as raw grows: a trailing fragment that may still become a tag
+// is held back, and a space between a tag and CJK text (a markup artifact) is
+// dropped once both sides are known.
 func splitCues(raw string) (string, []amCue) { return splitCuesMode(raw, false) }
 
 // splitCuesFinal is splitCues for the finished answer: held-back text that
@@ -220,9 +215,8 @@ func splitCuesMode(raw string, final bool) (string, []amCue) {
 				}
 				i = j + 1
 				if i < len(raw) && raw[i] == ' ' {
-					// A space right after a stripped tag: drop it when it would
-					// double a space already emitted (or lead the text), and
-					// between CJK runes, where it is markup, not a word gap.
+					// Drop the space when it would double an emitted space (or lead
+					// the text), and between CJK runes, where it is markup.
 					last := lastVisibleByte(sb.String())
 					if sb.Len() == 0 || last == ' ' || last == '\t' || last == '\n' {
 						i++

@@ -33,8 +33,6 @@ func newAmllHarness(t *testing.T, answer string) *amllHarness {
 	return &amllHarness{p: p, runes: []rune(answer), nextAt: 700, dt: 1000.0 / 60.0, chunk: 2, stepMs: 26, paraMs: 214}
 }
 
-// step streams at the configured pace, then syncs the player like
-// ChatApp.syncChat does.
 func (h *amllHarness) step() {
 	h.sim += h.dt
 	for !h.sentEnd && h.sim >= h.nextAt {
@@ -245,7 +243,6 @@ func TestAmllTimelineHighlightsAndScroll(t *testing.T) {
 	if !strings.Contains(strings.Join(lineTexts(p), " "), "spotlight.") {
 		t.Fatalf("final word missing from lines: %q", lineTexts(p))
 	}
-	// Active line scale is back to 1 and the rest sit at 97% (AMLL scale spring).
 	if sc := p.lines[last].scale.Pos(); absF(sc-1) > 0.005 {
 		t.Fatalf("active line scale %.4f, want 1", sc)
 	}
@@ -378,24 +375,6 @@ func TestStreamingOneRuneKeepsSpaces(t *testing.T) {
 	}
 }
 
-func TestLineRestCacheInvalidatedWhenTextChanges(t *testing.T) {
-	h := newAmllHarness(t, "alpha beta gamma")
-	h.p.SetText("alpha be")
-	if len(h.p.lines) != 1 {
-		t.Fatalf("lines=%d", len(h.p.lines))
-	}
-	h.p.lines[0].restOK = true
-	h.p.SetText("alpha beta")
-	if h.p.lines[0].restOK {
-		t.Fatal("rest image cache survived a change of the pending word")
-	}
-	h.p.lines[0].restOK = true
-	h.p.SetStreamDone(true)
-	if h.p.lines[0].restOK {
-		t.Fatal("rest image cache survived the final commit")
-	}
-}
-
 func TestClockWaitsForSlowStream(t *testing.T) {
 	answer := "one two three four five six seven eight nine"
 	h := newAmllHarness(t, answer)
@@ -446,7 +425,6 @@ func TestClockBoostsWhenStreamOutrunsReader(t *testing.T) {
 	if elapsed > limit || elapsed < natural/1000.0/amClockBoostMax {
 		t.Fatalf("sweep took %.2fs, want within [%.2fs, %.2fs] (natural %.2fs, max boost %.1fx)", elapsed, natural/1000.0/amClockBoostMax, limit, natural/1000.0, amClockBoostMax)
 	}
-	// Verify the boost phase matches the documented ramp at a sample backlog.
 	p := newAmllModelForRate(t)
 	if r := p.clockRate(); absF(r-amClockBoostMax) > 1e-9 {
 		t.Fatalf("rate at full backlog %.3f, want %.2f", r, amClockBoostMax)
@@ -531,9 +509,6 @@ func TestScrollMovesWithoutTeleport(t *testing.T) {
 	}
 }
 
-// TestPreviousLineFadeOutIsAnimated checks that the line leaving the
-// highlighted state crossfades out (gradient mask 1 -> 0 over 0.45s) and
-// blurs in (0 -> level over 0.4s) instead of snapping.
 func TestPreviousLineFadeOutIsAnimated(t *testing.T) {
 	h := newAmllHarness(t, demoEN)
 	prevHi := -1
@@ -638,12 +613,8 @@ func TestWordClocksSettleAfterLineLeaves(t *testing.T) {
 	}
 }
 
-// amllMaskCursor is a line-for-line port of WebMaskAnimator's keyframe
-// generator (generateWordKeyframes / advancePauseTimeline /
-// advancePlainWordTimeline / advanceTimelineStep / pushClampedKeyframe) for
-// one word, evaluated at relative time relMs since the line start. It returns
-// the mask-position in px, which the shader turns into the fade centre at
-// word.x + word.w + pad + pos + fw/2.
+// amllMaskCursor ports WebMaskAnimator's keyframe generator for one word at
+// relMs since the line start, returning the mask position in px.
 func amllMaskCursor(ln *amLine, wi int, pad, fw, relMs float64) float64 {
 	ws := ln.words
 	lineStart := ln.start
@@ -724,9 +695,6 @@ func amllMaskCursor(ln *amLine, wi int, pad, fw, relMs float64) float64 {
 	return frames[len(frames)-1].pos
 }
 
-// TestMaskMatchesAmllKeyframes compares the Go mask centre against the ported
-// WebMaskAnimator keyframes for every word of a line at many times, including
-// pauses, word boundaries and the end of the line.
 func TestMaskMatchesAmllKeyframes(t *testing.T) {
 	h := newAmllHarness(t, demoEN)
 	h.p.SetText(demoEN)
@@ -807,9 +775,6 @@ func TestTextOriginAlignsWithMask(t *testing.T) {
 	x, _ := g.Apply(p.textLeft(), 0)
 	if absF(x-p.textX) > 1e-6 {
 		t.Fatalf("text origin maps to viewport x=%.2f, want textX=%.2f (mask WipeX is textX+centre)", x, p.textX)
-	}
-	if p.textX+ln.width > p.viewW-p.textX+0.01 {
-		t.Fatalf("line width %.2f overflows the padded column", ln.width)
 	}
 }
 

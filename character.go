@@ -5,7 +5,6 @@ import (
 	"time"
 )
 
-// Character mirrors character.js: orchestration of pose, eyes, tricks, overlays.
 // Time base: all "now" values are milliseconds, matching performance.now() usage.
 
 type CharOpts struct {
@@ -411,7 +410,6 @@ func (c *Character) BurstOnce() {
 }
 
 func (c *Character) morphEyes(index int, stiffness float64) {
-	// JS: if (index === this.eyeTo && this.eyeMorph.t === 1) return;
 	if index == c.eyeTo && c.eyeMorph.T == 1 {
 		return
 	}
@@ -1065,7 +1063,6 @@ func (c *Character) paint(now float64) *PaintResult {
 	}
 }
 
-// fxPaint advances overlay-side mutable state (pencil ink trail, receive dir).
 func (c *Character) fxPaint(now float64, cur, prev string, yl, mix, R float64) {
 	kl := func(name string) float64 { return fx_amount(name, cur, prev, yl, mix) }
 	a := kl("pencil")

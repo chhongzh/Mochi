@@ -22,8 +22,6 @@ func TestRelRotMatchesJS(t *testing.T) {
 	}
 }
 
-// TestEyesSitOnFace drives the engine headlessly (no Ebiten window) and checks
-// the eye placement lands on the face, not clamped at the top of the blob.
 func TestEyesSitOnFace(t *testing.T) {
 	geo := loadGeo()
 	cr := NewSeededRng(12345)
@@ -34,11 +32,7 @@ func TestEyesSitOnFace(t *testing.T) {
 	for i := 0; i < 10; i++ {
 		res = big.Tick(1.0 / 60.0)
 	}
-	t.Logf("group: TX=%.2f TY=%.2f Rot=%.2f SX=%.4f SY=%.4f opacity=%.3f zoom=%.3f poseScale=%.4f",
-		res.TX, res.TY, res.Rot, res.SX, res.SY, res.Opacity, res.Zoom, res.PoseScale)
 	for i, e := range res.Eyes {
-		t.Logf("eye %d: D=%.2f Yj=%.2f Mat=%v Centroid=(%.1f,%.1f) Hidden=%v",
-			i, e.D, e.Yj, e.Mat, e.Centroid.X, e.Centroid.Y, e.Hidden)
 		if e.Hidden {
 			t.Errorf("eye %d hidden", i)
 		}
@@ -46,5 +40,4 @@ func TestEyesSitOnFace(t *testing.T) {
 			t.Errorf("eye %d Yj=%.1f looks misplaced (face centre is ~114)", i, e.Yj)
 		}
 	}
-	t.Logf("state=%s eye %d->%d overlay=%q hopAt=%.0f winkAt=%.0f", big.state, big.eyeFrom, big.eyeTo, big.ovKind, big.hopAt, big.winkAt)
 }

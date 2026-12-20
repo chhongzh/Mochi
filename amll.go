@@ -1,67 +1,59 @@
 // AmLyricPlayer ports the lyric animation of amll-dev/applemusic-like-lyrics
-// (packages/core/src/lyric-player) to Ebiten: the 0.35-aligned line layout,
-// the analytic per-line springs and stagger delays, the highlight timeline
-// (a sung line stays highlighted until the next line starts), the 0.2 / 0.4 /
-// 0.85 alpha model with plus-lighter layers, blur levels by line distance,
-// the per-word karaoke mask of WebMaskAnimator (each word's own padded CSS
-// mask, a 0.5·height fade front, word 0 moving w+1.5 fades, middle words w,
-// the last word w+0.5 fades), the per-word float rise and the per-character
-// emphasize glow. Blur and wipe are Kage shaders.
-//
-// AMLL reads word timings from the song; a chat stream has none, so the
-// player schedules them itself. Every karaoke unit gets a reading-speed
-// duration (Latin words by length, CJK runes one by one, pauses after
-// punctuation and paragraphs) and the clock sweeps that schedule at 1x while
-// text is scarce, speeding up to amClockBoostMax as the already-streamed
-// backlog grows. The clock never runs past the streamed text, so a slow model
-// leaves the highlight resting on its newest word, and a fast model never
-// drags the highlight more than about a line behind what is on screen.
-//
+// (packages/core/src/lyric-player) to Ebiten. Blur and wipe are Kage shaders.
 // Not ported: ruby/roman sub-lines, duet and background vocals, interludes,
 // the bottom line, the line balancer, seek/scroll interaction, end-of-song
-// highlight flush (the chat answer rests on its highlighted last line).
+// highlight flush.
+//
+// AMLL reads word timings from the song; a chat stream has none, so the player
+// schedules them itself from reading speed and speeds up as the streamed
+// backlog grows. The clock never runs past the streamed text.
 package main
 
 import (
 	"bytes"
+	"io/fs"
 	"math"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/text/v2"
+	"go.uber.org/zap"
 	"golang.org/x/image/font/gofont/goregular"
+	"golang.org/x/image/font/sfnt"
 )
 
 const (
 	amFontSize    = 40.0
-	amLineHeight  = 1.2  // word box height used for the mask fade (1 line box)
+	amLineHeight  = 1.2
 	amPadY        = 0.4  // .lyricLineWrapper padding-block (em)
 	amPadX        = 1.0  // --lyric-line-padding-x (em)
 	amWordPadEm   = 1.0  // .lyricMainLine span padding: 1em (with margin -1em)
 	amAlignPos    = 0.35 // layoutConfig.alignPosition
-	amWordFadeW   = 0.5  // wordFadeWidth: fade front = word height * 0.5
+	amWordFadeW   = 0.5  // wordFadeWidth
 	amFloatUp     = 0.05 // float keyframe: translateY(-0.05em)
 	amImgPad      = 34   // image padding around the line box for blur/glow bleed
 	amAlphaDim    = 0.2  // lyricMainLineDim opacity / dark rest alpha
 	amAlphaBase   = 0.4  // --dark-mask-alpha while gradientMask is on
 	amAlphaActive = 0.85 // wrapper opacity of highlighted lines
-	amInactiveSc  = 0.97 // scale of non-active lines
+	amInactiveSc  = 0.97
 	amStaggerStep = 0.05 // calcLayout baseDelay (s)
 	amNarrowW     = 1024 // resolveBlurLevel scales blur by 0.8 at or below this width
 
 	// Reading-speed schedule (chat clock; AMLL takes these from the song).
 	// At 1x: about 3.1 Latin words/s and 5.5 CJK runes/s.
-	amCJKUnitMs     = 160.0  // per CJK rune
-	amCJKPunctMs    = 70.0   // CJK punctuation attached to a unit
-	amLatinBaseMs   = 130.0  // per Latin word
-	amLatinCharMs   = 32.0   // per Latin character
-	amCJKGapMs      = 20.0   // gap before a CJK unit
-	amLatinGapMs    = 30.0   // gap before a Latin unit
-	amClausePauseMs = 150.0  // after , ; : 、 ，
-	amSentPauseMs   = 300.0  // after . ! ? … 。！？
-	amParaPauseMs   = 450.0  // paragraph break
+	amCJKUnitMs     = 160.0
+	amCJKPunctMs    = 70.0
+	amLatinBaseMs   = 130.0
+	amLatinCharMs   = 32.0
+	amCJKGapMs      = 20.0
+	amLatinGapMs    = 30.0
+	amClausePauseMs = 150.0
+	amSentPauseMs   = 300.0
+	amParaPauseMs   = 450.0
 	amMinLineMs     = 1200.0 // shortest time a line stays highlighted (1x schedule)
 
 	// Adaptive catch-up. The clock runs at 1x while the backlog (scheduled
@@ -72,17 +64,13 @@ const (
 	amClockBoostMax = 1.8
 
 	// Thinking chase (SetChase). While the model is thinking the lyrics follow
-	// the stream instead of the reading schedule: the clock runs at
-	// (backlog + amChaseSlackMs) / amChaseMs times real time, i.e. it closes
-	// the backlog of newly streamed text with an amChaseMs time constant (and
-	// snaps onto the end once it is within a few milliseconds), up to
+	// the stream instead of the reading schedule: the clock closes the backlog
+	// of newly streamed text with an amChaseMs time constant, up to
 	// amChaseMaxRate and never slower than the speed multiplier.
 	amChaseMs      = 40.0
 	amChaseSlackMs = 40.0
 	amChaseMaxRate = 240.0
 )
-
-// ---------- easing ----------
 
 type easeFn func(float64) float64
 
@@ -123,8 +111,6 @@ func empEasing(x float64) float64 {
 	return 1 - empOutEase((x-0.5)/0.5)
 }
 
-// ---------- transitions (CSS transition equivalent) ----------
-
 type amTrans struct {
 	from, to float64
 	t0, dur  float64
@@ -155,8 +141,6 @@ func (tr *amTrans) Target(to, dur float64, ease easeFn, now float64) {
 func (tr *amTrans) Snap(v float64) {
 	tr.from, tr.to, tr.t0, tr.dur, tr.ease = v, v, 0, 0, nil
 }
-
-// ---------- model ----------
 
 type amChar struct {
 	text    string
@@ -199,7 +183,7 @@ type amLine struct {
 
 	g    amTrans // 0 = solid rest, 1 = gradientMask
 	wr   amTrans // wrapper opacity (0.85 highlighted / 1)
-	blur amTrans // px
+	blur amTrans
 
 	restImg *ebiten.Image
 	restOK  bool
@@ -257,40 +241,124 @@ type AmLyricPlayer struct {
 	chase   bool
 }
 
+// fontProbe is the coverage a lyric face needs: Latin, digits and the CJK
+// used by the UI and the cue protocol.
+var fontProbe = []rune("Aa0麻薯设置你好")
+
 func loadLyricFont() (*text.GoTextFaceSource, string, error) {
-	files := []struct {
-		path       string
-		collection bool
-	}{
-		{`C:/Windows/Fonts/msyh.ttc`, true},
-		{`C:/Windows/Fonts/segoeui.ttf`, false},
-		{`/System/Library/Fonts/PingFang.ttc`, true},
-		{`/System/Library/Fonts/Helvetica.ttc`, true},
-		{`/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc`, true},
-		{`/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf`, false},
-	}
-	for _, f := range files {
-		data, err := os.ReadFile(f.path)
-		if err != nil {
-			continue
-		}
-		if f.collection {
-			srcs, err := text.NewGoTextFaceSourcesFromCollection(bytes.NewReader(data))
-			if err == nil && len(srcs) > 0 {
-				return srcs[0], f.path, nil
-			}
-			continue
-		}
-		src, err := text.NewGoTextFaceSource(bytes.NewReader(data))
-		if err == nil {
-			return src, f.path, nil
-		}
+	if src, path := findSystemFont(); src != nil {
+		logger.Info("font: system face", zap.String("path", path))
+		return src, path, nil
 	}
 	src, err := text.NewGoTextFaceSource(bytes.NewReader(goregular.TTF))
 	if err != nil {
 		return nil, "", err
 	}
+	logger.Warn("font: no system CJK face, using gofont/goregular")
 	return src, "gofont/goregular", nil
+}
+
+func findSystemFont() (*text.GoTextFaceSource, string) {
+	for _, dir := range systemFontDirs() {
+		var src *text.GoTextFaceSource
+		var path string
+		_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+			if err != nil || src != nil {
+				return nil
+			}
+			if d.IsDir() {
+				return nil
+			}
+			switch strings.ToLower(filepath.Ext(p)) {
+			case ".ttf", ".otf", ".ttc", ".otc":
+			default:
+				return nil
+			}
+			if s, ok := loadFontFile(p); ok {
+				src, path = s, p
+				return fs.SkipAll
+			}
+			return nil
+		})
+		if src != nil {
+			return src, path
+		}
+	}
+	return nil, ""
+}
+
+func systemFontDirs() []string {
+	var dirs []string
+	switch runtime.GOOS {
+	case "windows":
+		if dir := os.Getenv("WINDIR"); dir != "" {
+			dirs = append(dirs, filepath.Join(dir, "Fonts"))
+		}
+	case "darwin":
+		dirs = append(dirs, "/System/Library/Fonts", "/System/Library/Fonts/Supplemental", "/Library/Fonts")
+		if home, err := os.UserHomeDir(); err == nil {
+			dirs = append(dirs, filepath.Join(home, "Library", "Fonts"))
+		}
+	default:
+		dirs = append(dirs, "/usr/share/fonts", "/usr/local/share/fonts")
+		if home, err := os.UserHomeDir(); err == nil {
+			dirs = append(dirs,
+				filepath.Join(home, ".fonts"),
+				filepath.Join(home, ".local", "share", "fonts"))
+		}
+	}
+	return dirs
+}
+
+func loadFontFile(path string) (*text.GoTextFaceSource, bool) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, false
+	}
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".ttc", ".otc":
+		col, err := sfnt.ParseCollection(data)
+		if err != nil {
+			return nil, false
+		}
+		idx := -1
+		for i := 0; i < col.NumFonts(); i++ {
+			f, err := col.Font(i)
+			if err == nil && fontCovers(f) {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			return nil, false
+		}
+		srcs, err := text.NewGoTextFaceSourcesFromCollection(bytes.NewReader(data))
+		if err != nil || idx >= len(srcs) {
+			return nil, false
+		}
+		return srcs[idx], true
+	default:
+		f, err := sfnt.Parse(data)
+		if err != nil || !fontCovers(f) {
+			return nil, false
+		}
+		src, err := text.NewGoTextFaceSource(bytes.NewReader(data))
+		if err != nil {
+			return nil, false
+		}
+		return src, true
+	}
+}
+
+func fontCovers(f *sfnt.Font) bool {
+	var buf sfnt.Buffer
+	for _, r := range fontProbe {
+		idx, err := f.GlyphIndex(&buf, r)
+		if err != nil || idx == 0 {
+			return false
+		}
+	}
+	return true
 }
 
 func NewAmLyricPlayer(src *text.GoTextFaceSource, viewW, viewH float64, sh *lyricShaders) *AmLyricPlayer {
@@ -360,8 +428,6 @@ func (p *AmLyricPlayer) textTop() float64   { return p.imgPad + p.padY + (p.lh-(
 // imgPad places line x=0 at viewport x=textX, the left padding of the column.
 func (p *AmLyricPlayer) textLeft() float64 { return p.imgPad }
 
-// ---------- streaming text ingestion ----------
-
 func (p *AmLyricPlayer) Reset() { p.resetModel() }
 
 func (p *AmLyricPlayer) resetModel() {
@@ -389,7 +455,6 @@ func isTrailingQuote(r rune) bool {
 	return false
 }
 
-// isPunctPause is the extra silence a unit's trailing punctuation asks for.
 func isPunctPause(word string) float64 {
 	rs := []rune(strings.TrimSpace(word))
 	i := len(rs) - 1
@@ -441,8 +506,6 @@ func isCJKText(s string) bool {
 	}
 	return false
 }
-
-// ---------- tokenizer ----------
 
 func isClosePunct(r rune) bool {
 	switch r {
@@ -608,9 +671,6 @@ func unitIsCJK(tok string) bool {
 	return false
 }
 
-// unitGapMs is the silence before a unit: the inter-word gap for its script,
-// the pause the previous unit's trailing punctuation asks for, and the
-// paragraph pause after a line break.
 func unitGapMs(tok string, breakBefore bool, prev string) float64 {
 	g := amLatinGapMs
 	if unitIsCJK(tok) {
@@ -787,8 +847,6 @@ func (p *AmLyricPlayer) appendUnit(tok string, gap float64, spaceBefore, breakBe
 	}
 }
 
-// dropLastWord removes the trailing word. A line left empty is removed with
-// its timeline entries so the re-scanned unit starts from a clean state.
 func (p *AmLyricPlayer) dropLastWord() *amWord {
 	if len(p.lines) == 0 {
 		return nil
@@ -985,8 +1043,6 @@ func (p *AmLyricPlayer) ingest() {
 	p.transferClocks(old)
 }
 
-// ---------- timeline + layout ----------
-
 func posYSpringPolicy(intervalMs float64) (k, c float64) {
 	if intervalMs < 0 {
 		return 90, 15
@@ -1042,7 +1098,6 @@ func settleEmChar(c *amChar, du, dtMs float64) {
 	}
 }
 
-// Update advances the player by dtMs (real milliseconds).
 func (p *AmLyricPlayer) Update(dtMs float64) {
 	if dtMs > 100 {
 		dtMs = 100
@@ -1085,7 +1140,6 @@ func (p *AmLyricPlayer) Update(dtMs float64) {
 		for _, id := range added {
 			p.highlighted[id] = true
 		}
-		// old highlights are cleared only when a new line starts playing
 		for id := range p.highlighted {
 			if !p.playing[id] {
 				delete(p.highlighted, id)
@@ -1261,8 +1315,6 @@ func (p *AmLyricPlayer) calcLayoutTargets() {
 		ln.blur.Target(bt, 400, easeCSS, p.now)
 	}
 }
-
-// ---------- drawing ----------
 
 func (p *AmLyricPlayer) buildRest(ln *amLine) {
 	if ln.restImg == nil {
@@ -1535,7 +1587,6 @@ func (p *AmLyricPlayer) drawGlow(ln *amLine, blur, s, alpha float64) {
 	p.colBuf.DrawRectShader(p.imgW, p.imgH, p.sh.blur, op)
 }
 
-// Draw composites the lyric column with its top-left at (x0, y0).
 func (p *AmLyricPlayer) Draw(dst *ebiten.Image, x0, y0 float64) {
 	if len(p.lines) == 0 {
 		return

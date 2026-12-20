@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -57,7 +58,7 @@ func TestSplitCues(t *testing.T) {
 <laughing/>line two`, "line one\nline two", []wantCue{
 			{cueState, "sad", 0}, {cueState, "laughing", len("line one\n")},
 		}},
-		{`x <happy`, "x <happy", nil}, // a partial tag that never completes is text once the answer ends
+		{`x <happy`, "x <happy", nil},
 	}
 	for _, c := range cases {
 		vis, cues := splitCuesFinal(c.in)
@@ -73,7 +74,6 @@ func TestSplitCues(t *testing.T) {
 			}
 		}
 	}
-	// While streaming, a trailing fragment that may still become a tag is held.
 	if vis, cues := splitCues("x <happy"); vis != "x " || len(cues) != 0 {
 		t.Fatalf("streaming splitCues(\"x <happy\") = %q, %+v; want \"x \" held", vis, cues)
 	}
@@ -82,10 +82,6 @@ func TestSplitCues(t *testing.T) {
 	}
 }
 
-// TestSplitCuesStreamingPrefixStable streams raw text byte by byte (and in
-// two-byte chunks) and checks that every intermediate visible text is a
-// prefix of the final one and every cue seen early is still there with the
-// same offset: SetText during streaming relies on append-only text.
 func TestSplitCuesStreamingPrefixStable(t *testing.T) {
 	inputs := []string{
 		"<celebrate/>太棒了，终于交上去了！<emo name=\"happy\"/> 替你开心。<spin/>\n<proud/>今天值得好好犒劳一下自己。",
@@ -118,9 +114,6 @@ func TestSplitCuesStreamingPrefixStable(t *testing.T) {
 	}
 }
 
-// TestCuesFireOnKaraokeClock runs the demo streaming pace (or a custom raw
-// text) and checks that cues fire once, in order, when the karaoke clock
-// reaches the word that follows the tag, not when the bytes arrive.
 func TestCuesFireOnKaraokeClock(t *testing.T) {
 	src, _, err := loadLyricFont()
 	if err != nil {
@@ -166,7 +159,6 @@ func TestCuesFireOnKaraokeClock(t *testing.T) {
 		p.SetStreamDone(done)
 		before := len(fired)
 		p.Update(dt)
-		// A cue may only fire once the word that follows its tag is scheduled.
 		for _, fr := range fired[before:] {
 			at, ok := p.cueTime(fr.cue.off)
 			if !ok {
@@ -195,14 +187,11 @@ func TestCuesFireOnKaraokeClock(t *testing.T) {
 			t.Fatalf("fired[%d] = %+v, want %+v", i, fired[i].cue, w)
 		}
 	}
-	// The first cue fires with the first word; later cues fire exactly when
-	// their word starts playing, i.e. strictly later than the cue before.
 	for i := 1; i < len(fired); i++ {
 		if fired[i].t <= fired[i-1].t {
 			t.Fatalf("cue %d fired at %.1f, not after cue %d at %.1f", i, fired[i].t, i-1, fired[i-1].t)
 		}
 	}
-	// The spin tag trails the last word: it fires when the sweep ends.
 	if !p.AtRest() {
 		t.Fatalf("sweep did not finish: t=%.1f maxEnd=%.1f", p.t, p.maxEnd())
 	}
@@ -211,10 +200,6 @@ func TestCuesFireOnKaraokeClock(t *testing.T) {
 	}
 }
 
-// TestSplitCuesDemoReplies checks the built-in demo answers: every paragraph
-// opens with a state cue, expressions switch often (no two consecutive state
-// cues repeat), an action cue is present, and Chinese markup does not leave
-// stray spaces.
 func TestSplitCuesDemoReplies(t *testing.T) {
 	d := &demoBackend{}
 	for _, prompt := range []string{"Hello there", "你好呀", "今天天气怎么样"} {
@@ -259,8 +244,6 @@ func TestSplitCuesDemoReplies(t *testing.T) {
 	}
 }
 
-// TestSystemPromptAsksForFrequentSwitches guards the instruction that makes
-// the model tag every sentence and vary consecutive expressions.
 func TestSystemPromptAsksForFrequentSwitches(t *testing.T) {
 	for _, want := range []string{appNameZH, appNameEN, "每一句话的开头都必须放一个状态标签", "相邻两句话的状态必须不同", "不要整段回答只用一个表情"} {
 		if !strings.Contains(chatSystemPrompt, want) {
@@ -279,10 +262,10 @@ func TestSystemPromptAsksForFrequentSwitches(t *testing.T) {
 	}
 }
 
-// TestLiveModelDirectsExpressions sends the real system prompt to the local
-// OpenAI-compatible provider and checks that the reply carries cue tags that
-// split cleanly, leaving plain visible text. Skipped without a provider.
 func TestLiveModelDirectsExpressions(t *testing.T) {
+	if os.Getenv("MOCHI_LIVE") != "1" {
+		t.Skip("set MOCHI_LIVE=1 to run against the local provider")
+	}
 	const base = "http://127.0.0.1:8001/v1"
 	probe := &http.Client{Timeout: 500 * time.Millisecond}
 	resp, err := probe.Get(base + "/models")
@@ -340,8 +323,6 @@ func TestLiveModelDirectsExpressions(t *testing.T) {
 	if valid != len(cues) {
 		t.Fatalf("reply has cues with unknown names: %+v", cues)
 	}
-	// The prompt asks for a state tag on every sentence and an action tag, so
-	// an answer should visibly switch expressions more than once.
 	if stateCues < 2 {
 		t.Fatalf("want >=2 state cues (more expression switching), got %+v", cues)
 	}

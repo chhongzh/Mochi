@@ -49,7 +49,6 @@ func TestPokeCyclesReactionsAndRestoresFace(t *testing.T) {
 	if !p.active || p.until != 10+pokeHoldSec {
 		t.Fatalf("poke state = %+v, want active until %.2f", p, 10+pokeHoldSec)
 	}
-	// A second click before the reaction ends switches face and extends it.
 	p.poke(c, 10.5)
 	if c.state != "happy" {
 		t.Fatalf("second poke face = %q, want happy", c.state)
@@ -84,7 +83,6 @@ func TestPokeCancelKeepsNewFace(t *testing.T) {
 	if c.state != "curious" {
 		t.Fatalf("cancelled poke overwrote the new face: %q", c.state)
 	}
-	// A fresh poke after cancel restores the face it interrupted.
 	p.poke(c, 200)
 	if p.prev != "curious" {
 		t.Fatalf("prev after cancel = %q, want curious", p.prev)

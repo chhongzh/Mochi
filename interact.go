@@ -1,9 +1,5 @@
 package main
 
-// Poking the character: a click on it makes it hop with a small confetti
-// burst and cycles through these faces. The face it wore before the poke
-// comes back when the reaction ends.
-
 var pokeReactions = []string{"surprised", "happy", "playful", "shy", "laughing", "proud", "excited"}
 
 const pokeHoldSec = 1.6
@@ -27,7 +23,6 @@ type pokes struct {
 	until  float64
 }
 
-// poke starts or extends a reaction on c at time now.
 func (p *pokes) poke(c *Character, now float64) {
 	if !p.active {
 		p.prev = c.state
@@ -40,8 +35,6 @@ func (p *pokes) poke(c *Character, now float64) {
 	p.until = now + pokeHoldSec
 }
 
-// expire restores the previous face once the reaction has played out and
-// reports whether it did.
 func (p *pokes) expire(c *Character, now float64) bool {
 	if !p.active || now < p.until {
 		return false

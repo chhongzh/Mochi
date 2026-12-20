@@ -80,8 +80,6 @@ func TestLayerBoundsCoverConfettiOutsideViewBox(t *testing.T) {
 	}
 }
 
-// TestLayerBoundsCoverHopAndOrbit checks that the body's hop translation and
-// the orbit ribbon's trail are also inside the layer bounds.
 func TestLayerBoundsCoverHopAndOrbit(t *testing.T) {
 	c, _ := idleCharacter(t)
 	r := NewRenderer(c.Geo)
@@ -115,8 +113,6 @@ func TestLayerBoundsCoverHopAndOrbit(t *testing.T) {
 	}
 }
 
-// TestLayerBoundsSnapToGrid checks that extended sides land on the coarse grid
-// so the layer size does not change every frame while effects move.
 func TestLayerBoundsSnapToGrid(t *testing.T) {
 	c, _ := idleCharacter(t)
 	r := NewRenderer(c.Geo)
@@ -166,7 +162,6 @@ func TestAmLyricModelScalesMetrics(t *testing.T) {
 	if !near(p2.spaceW, 2*p1.spaceW, 0.5) {
 		t.Errorf("scaled spaceW = %.3f, want ~%.3f", p2.spaceW, 2*p1.spaceW)
 	}
-	// Line images get the scaled padding on both sides.
 	if p2.imgPad != 2*p1.imgPad {
 		t.Errorf("imgPad = %.0f, want %.0f", p2.imgPad, 2*p1.imgPad)
 	}
@@ -213,15 +208,7 @@ func TestAmLyricModelScalesMetrics(t *testing.T) {
 	if got, want := p2.textTop(), 2*p1.textTop(); !near(got, want, 1.5) {
 		t.Errorf("textTop = %.2f at 2x, want ~%.2f", got, want)
 	}
-}
-
-func TestAmLyricModelScaleDefaults(t *testing.T) {
-	src, _, err := loadLyricFont()
-	if err != nil {
-		t.Fatal(err)
-	}
-	p := newAmLyricModelScaled(src, chatViewW, chatViewH, nil, 0)
-	if p.k != 1 || p.F != amFontSize {
+	if p := newAmLyricModelScaled(src, chatViewW, chatViewH, nil, 0); p.k != 1 || p.F != amFontSize {
 		t.Fatalf("non-positive scale gave k=%.1f F=%.2f, want 1 and %.2f", p.k, p.F, amFontSize)
 	}
 }

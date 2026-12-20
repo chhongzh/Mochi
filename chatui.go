@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"image"
 	"image/color"
 	"image/png"
@@ -15,19 +16,13 @@ import (
 	"go.uber.org/zap"
 )
 
-// ChatApp is the chat layout: the bot head sits in a circle on the left, the
-// answer streams in on the right through the AMLL-style lyric player, and a
-// single-line prompt box sits underneath.
-
 const (
-	// chatWinW x chatWinH is the design space the chat layout is authored in.
+	// Design space the layout is authored in.
 	chatWinW = 1120
 	chatWinH = 600
 
-	// chatWindowW x chatWindowH is the chat window's default size in physical
-	// pixels (view.go converts it to Ebiten's screen coordinates); the design
-	// space stays centred and letterboxed inside it and the window can be
-	// resized freely from there.
+	// Default window size in physical pixels; view.go maps it to Ebiten's
+	// screen coordinates and letterboxes the design space inside it.
 	chatWindowW = 1920
 	chatWindowH = 1080
 
@@ -44,12 +39,20 @@ const (
 	chatInputW  = 600.0
 	chatInputY  = 516.0
 	chatInputPx = 26.0
+
+	// Settings link under the prompt box; it opens the debugui settings panel.
+	configLinkX = 968.0
+	configLinkY = 560.0
+	configLinkW = 74.0
+	configLinkH = 24.0
+	chatUIPx    = 15.0
 )
 
 type chatAppOpts struct {
 	adkURL, adkApp, adkUser, adkSession string
 	llmURL, llmModel, llmKey            string
 	eino                                bool // Eino ReAct agent backend (network tools only); on by default
+	offline                             bool // use the offline demo replies
 	showUI                              bool
 	ask                                 string
 	askAt                               int
@@ -59,28 +62,31 @@ type chatAppOpts struct {
 }
 
 type ChatApp struct {
-	geo    *Geo
-	ren    *Renderer
-	bot    *Character
-	res    *PaintResult
-	lyric  *AmLyricPlayer
-	font   *text.GoTextFaceSource // lyric font source; inputFace is its prompt size
-	sh     *lyricShaders
-	ctrl   *chatController
-	demo   *demoBackend // non-nil when the local demo backend drives the stream
-	ui     llmPanel     // debugui window for switching the LLM endpoint at runtime
-	view   view         // design space -> render buffer mapping (render resolution)
-	editor *promptEditor
+	geo     *Geo
+	ren     *Renderer
+	bot     *Character
+	res     *PaintResult
+	lyric   *AmLyricPlayer
+	font    *text.GoTextFaceSource // lyric font source; inputFace is its prompt size
+	sh      *lyricShaders
+	ctrl    *chatController
+	demo    *demoBackend // non-nil when the local demo backend drives the stream
+	ui      llmPanel     // debugui window for the LLM endpoint
+	view    view         // design space -> render buffer mapping (render resolution)
+	editor  *promptEditor
+	persist bool // write API settings to disk on Apply
 
 	winW, winH  int
 	windowSized bool // default window size applied on the first Layout
 	opts        chatAppOpts
 
 	inputFace    *text.GoTextFace // prompt font at chatInputPx * view.scale
+	uiFace       *text.GoTextFace // settings button label at chatUIPx * view.scale
 	appliedScale float64          // view.scale the lyric player / inputFace were built for
 	animSpeed    float64          // debug panel: animation speed multiplier
 	animTime     float64          // animation clock (seconds), advances at animSpeed
 	glowA, glowB *ebiten.Image    // prompt glow blur scratch buffers
+	configHover  bool
 
 	// Last lyric content, replayed when the render resolution rebuilds the
 	// lyric player at a new scale.
@@ -96,15 +102,25 @@ type ChatApp struct {
 	prevStat     chatStatus
 	cued         bool // the model's cues own the face for the current answer
 	relaxAt      float64
-	relaxing     bool    // waiting for the karaoke sweep to rest before idling
-	relaxPending bool    // holding the last expression until relaxAt
-	showingThink bool    // lyric column currently rolls the thinking text
-	thinkAt      float64 // time the thinking text last grew
+	relaxing     bool // waiting for the karaoke sweep to rest before idling
+	relaxPending bool // holding the last expression until relaxAt
+	showingThink bool // lyric column currently rolls the thinking text
+	thinkAt      float64
 	poke         pokes
 	shotDone     bool
 }
 
 func newChatApp(geo *Geo, ren *Renderer, opts chatAppOpts) (*ChatApp, error) {
+	if opts.adkURL == "" && !opts.offline && opts.llmURL == "" && opts.llmModel == "" && opts.llmKey == "" {
+		s, err := loadSettings()
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			logger.Warn("settings: load failed", zap.Error(err))
+		}
+		if s.Base != "" && s.Model != "" {
+			opts.llmURL, opts.llmModel, opts.llmKey = s.Base, s.Model, s.Key
+			logger.Info("settings: loaded", zap.String("base", s.Base), zap.String("model", s.Model))
+		}
+	}
 	src, _, err := loadLyricFont()
 	if err != nil {
 		return nil, err
@@ -118,9 +134,15 @@ func newChatApp(geo *Geo, ren *Renderer, opts chatAppOpts) (*ChatApp, error) {
 
 	var backend chatBackend
 	var demo *demoBackend
+	if opts.adkURL == "" && opts.llmURL != "" && opts.llmModel == "" {
+		return nil, errors.New("-model is required together with -llm")
+	}
 	switch {
 	case opts.adkURL != "":
 		backend = newADKBackend(opts.adkURL, opts.adkApp, opts.adkUser, opts.adkSession)
+	case opts.offline:
+		demo = &demoBackend{}
+		backend = demo
 	case opts.llmURL != "" && opts.eino:
 		eb, err := buildEinoBackend(opts.llmURL, opts.llmModel, opts.llmKey)
 		if err != nil {
@@ -130,8 +152,7 @@ func newChatApp(geo *Geo, ren *Renderer, opts chatAppOpts) (*ChatApp, error) {
 	case opts.llmURL != "":
 		backend = newOpenAIBackend(opts.llmURL, opts.llmModel, opts.llmKey)
 	default:
-		demo = &demoBackend{}
-		backend = demo
+		backend = &setupBackend{}
 	}
 	a := &ChatApp{
 		geo:          geo,
@@ -141,6 +162,7 @@ func newChatApp(geo *Geo, ren *Renderer, opts chatAppOpts) (*ChatApp, error) {
 		font:         src,
 		sh:           sh,
 		inputFace:    &text.GoTextFace{Source: src, Size: chatInputPx},
+		uiFace:       &text.GoTextFace{Source: src, Size: chatUIPx},
 		ctrl:         newChatController(backend),
 		demo:         demo,
 		winW:         chatWinW,
@@ -152,9 +174,10 @@ func newChatApp(geo *Geo, ren *Renderer, opts chatAppOpts) (*ChatApp, error) {
 		editor:       newPromptEditor(),
 		animSpeed:    1,
 		appliedScale: 1,
+		persist:      true,
 	}
 	a.view.layout(chatWinW, chatWinH)
-	a.ui.eino = opts.eino && opts.adkURL == "" && opts.llmURL != ""
+	a.ui.eino = opts.eino && opts.adkURL == ""
 	a.lyric.OnCue = a.applyCue
 	a.editor.caretRect = a.promptCaretRect
 	if opts.resSpec != "" {
@@ -164,14 +187,14 @@ func newChatApp(geo *Geo, ren *Renderer, opts chatAppOpts) (*ChatApp, error) {
 			logger.Warn("invalid -res, using auto", zap.String("res", opts.resSpec))
 		}
 	}
-	if _, ok := backend.(*openAIBackend); ok {
+	if opts.llmURL != "" {
 		a.fetchModels()
 	}
 	return a, nil
 }
 
-// applyCue runs a model-directed cue (cues.go) at the moment the karaoke
-// clock reaches the text that follows the tag.
+// applyCue runs a model-directed cue (cues.go) when the karaoke clock reaches
+// the text after the tag.
 func (a *ChatApp) applyCue(c amCue) {
 	a.cued = true
 	if c.kind == cueAction {
@@ -189,9 +212,8 @@ func (a *ChatApp) applyCue(c amCue) {
 	a.bot.setState(c.name, false)
 }
 
-// overBot reports whether the cursor at (mx, my) — render-buffer coordinates —
-// is on the character. The config panel, when visible, sits above it and owns
-// its own clicks.
+// overBot reports whether the cursor at (mx, my) in render-buffer coordinates
+// is on the character. A visible config panel sits above it and owns its clicks.
 func (a *ChatApp) overBot(mx, my int) bool {
 	if a.ui.visible {
 		ds := a.view.debugScale
@@ -204,8 +226,44 @@ func (a *ChatApp) overBot(mx, my int) bool {
 	return inCircle(dx, dy, chatBotCx, chatBotCy, botHitRadius(chatBotPx))
 }
 
-// pokeBot reacts to a click on the character: a hop, a confetti burst and the
-// next reaction face, which holds briefly before the previous face returns.
+func (a *ChatApp) overConfig(mx, my int) bool {
+	dx, dy := a.view.toDesign(float64(mx), float64(my))
+	return dx >= configLinkX && dx <= configLinkX+configLinkW &&
+		dy >= configLinkY && dy <= configLinkY+configLinkH
+}
+
+// drawConfigLink paints the settings link under the prompt box. It brightens
+// and underlines on hover, and stays bright while no endpoint is configured so
+// the way out of the guide reply is visible.
+func (a *ChatApp) drawConfigLink(screen *ebiten.Image) {
+	v := &a.view
+	x, y := v.X(configLinkX), v.Y(configLinkY)
+	w, h := v.Len(configLinkW), v.Len(configLinkH)
+	label := "API 设置"
+	if a.ui.visible {
+		label = "收起设置"
+	}
+	col := color.RGBA{128, 134, 148, 255}
+	if a.ctrl.BackendName() == "unconfigured" {
+		col = color.RGBA{214, 220, 232, 255}
+	}
+	if a.configHover {
+		col = color.RGBA{255, 255, 255, 255}
+	}
+	m := a.uiFace.Metrics()
+	lw := text.Advance(label, a.uiFace)
+	op := &text.DrawOptions{}
+	op.GeoM.Translate(x+w-lw, y+(h-(m.HAscent+m.HDescent))/2+m.HAscent)
+	op.ColorScale.ScaleWithColor(col)
+	text.Draw(screen, label, a.uiFace, op)
+	if a.configHover || a.ctrl.BackendName() == "unconfigured" {
+		uy := float32(y + (h+m.HAscent+m.HDescent)/2 + 1)
+		vector.StrokeLine(screen, float32(x+w-lw), uy, float32(x+w), uy, float32(math.Max(1, v.Len(1))), col, true)
+	}
+}
+
+// pokeBot hops, bursts confetti and shows a reaction face that holds briefly
+// before the previous face returns.
 func (a *ChatApp) pokeBot() {
 	a.poke.poke(a.bot, a.time)
 }
@@ -214,8 +272,8 @@ func (a *ChatApp) botRectW() float64 {
 	return chatBotPx * poseScale(a.bot.shapeName)
 }
 
-// applyViewScale rebuilds the scale-dependent resources (the lyric player and
-// the prompt font) when the render resolution changed.
+// applyViewScale rebuilds the scale-dependent lyric player and prompt font
+// when the render resolution changed.
 func (a *ChatApp) applyViewScale() {
 	s := a.view.scale
 	if s == a.appliedScale {
@@ -223,6 +281,7 @@ func (a *ChatApp) applyViewScale() {
 	}
 	a.appliedScale = s
 	a.inputFace = &text.GoTextFace{Source: a.font, Size: chatInputPx * s}
+	a.uiFace = &text.GoTextFace{Source: a.font, Size: chatUIPx * s}
 	p := NewAmLyricPlayerScaled(a.font, chatViewW, chatViewH, a.sh, s)
 	p.OnCue = a.applyCue
 	if a.lastVisible != "" || len(a.lastCues) > 0 || a.lastDone {
@@ -234,8 +293,8 @@ func (a *ChatApp) applyViewScale() {
 	a.glowA, a.glowB = nil, nil
 }
 
-// promptCaretRect is where the IME anchors its candidate window: at the caret
-// in render/logical pixels, one line tall.
+// promptCaretRect is where the IME anchors its candidate window: the caret in
+// render pixels, one line tall.
 func (a *ChatApp) promptCaretRect() image.Rectangle {
 	e := a.editor
 	x := a.view.X(chatInputX) - e.scrollX + e.caretX(a.inputFace, runeToByte(e.text, e.caret))
@@ -247,9 +306,7 @@ func (a *ChatApp) promptCaretRect() image.Rectangle {
 }
 
 func (a *ChatApp) Update() error {
-	// The chat app runs with TPS synced to the display (one Update per Draw),
-	// so dt comes from the real clock: springs and fades are then sampled once
-	// per repainted frame at the monitor's refresh rate.
+	// TPS is synced to the display, so dt comes from the real clock.
 	dt := 1.0 / 60.0
 	if !a.fixedDT {
 		now := time.Now()
@@ -276,8 +333,7 @@ func (a *ChatApp) Update() error {
 		return ebiten.Termination
 	}
 
-	// Layout ran before Update this frame; rebuild scaled resources if the
-	// render resolution changed.
+	// Layout ran before Update, so scaled resources can be rebuilt here.
 	a.applyViewScale()
 
 	if inpututil.IsKeyJustPressed(ebiten.KeyF11) {
@@ -291,16 +347,20 @@ func (a *ChatApp) Update() error {
 	// debugui config panel; a focused text field owns the keyboard
 	a.updateUI()
 
-	// clicking the character pokes it; the cursor hints at what is clickable
 	mx, my := ebiten.CursorPosition()
 	overBot := a.overBot(mx, my)
 	if overBot && inpututil.IsMouseButtonJustPressed(ebiten.MouseButtonLeft) {
 		a.pokeBot()
 	}
+	a.configHover = a.overConfig(mx, my)
+	if a.configHover && inpututil.IsMouseButtonJustPressed(ebiten.MouseButtonLeft) {
+		a.ui.visible = !a.ui.visible
+		a.ui.focused = false
+		logger.Info("panel: toggle", zap.Bool("visible", a.ui.visible))
+	}
 	a.updateCursorShape(mx, my, overBot)
 
-	// input: the IME composer owns text entry. When the IME consumed the tick
-	// (composition in progress, a key used to confirm it) the prompt ignores
+	// The IME owns text entry; when it consumed the tick the prompt ignores
 	// Enter, Backspace and Esc so editing keys never leak into the chat.
 	imeHandled := false
 	if a.ui.focused {
@@ -338,8 +398,8 @@ func (a *ChatApp) Update() error {
 	if !imeHandled && inpututil.IsKeyJustPressed(ebiten.KeyEscape) {
 		return ebiten.Termination
 	}
-	// Lay the prompt text out with the AMLL unit scanner; scroll follows the
-	// caret in real time so typing stays responsive at any animation speed.
+	// The AMLL unit scanner lays out the prompt; scroll follows the caret in
+	// real time so typing stays responsive at any animation speed.
 	a.editor.layout(a.inputFace, a.animTime, dt, a.view.Len(chatInputW), a.view.Len(chatInputPx))
 
 	if a.demo != nil {
@@ -386,14 +446,14 @@ func (a *ChatApp) send(prompt string) {
 	a.ctrl.Send(prompt)
 }
 
-// updateCursorShape shows a hand over the clickable character and a text
-// caret over the prompt box.
+// updateCursorShape shows a pointer over clickable targets and a text caret
+// over the prompt box.
 func (a *ChatApp) updateCursorShape(mx, my int, overBot bool) {
 	v := &a.view
 	inInput := float64(mx) >= v.X(chatInputX-promptBoxPadX) && float64(mx) <= v.X(chatInputX+chatInputW+promptBoxPadX) &&
 		float64(my) >= v.Y(chatInputY-promptBoxPadY) && float64(my) <= v.Y(chatInputY-promptBoxPadY+promptBoxH)
 	switch {
-	case overBot:
+	case overBot || a.configHover:
 		ebiten.SetCursorShape(ebiten.CursorShapePointer)
 	case inInput && !a.ui.focused:
 		ebiten.SetCursorShape(ebiten.CursorShapeText)
@@ -402,7 +462,6 @@ func (a *ChatApp) updateCursorShape(mx, my int, overBot bool) {
 	}
 }
 
-// syncChat mirrors controller state onto the bot and the lyric player.
 func (a *ChatApp) syncChat() {
 	s := a.ctrl.Snapshot()
 	if s.Gen != a.lastGen {
@@ -417,9 +476,8 @@ func (a *ChatApp) syncChat() {
 	}
 	visible, cues, done, thinking := lyricContent(s)
 	if thinking {
-		// No answer text yet: the model is thinking or calling tools, so the
-		// reasoning text and tool notes roll through the lyric column in the
-		// same AMLL style.
+		// No answer yet: the reasoning text and tool notes roll through the
+		// lyric column in the same AMLL style.
 		if !a.showingThink || visible != a.lastVisible {
 			a.thinkAt = a.time
 		}
@@ -432,10 +490,9 @@ func (a *ChatApp) syncChat() {
 		a.lyric.SetChase(true)
 		a.lyric.SetOpacity(a.thinkOpacity())
 	} else if hold := a.showingThink && s.Thinking != "" && a.time-a.thinkAt < thinkMinShow; hold {
-		// The answer has started while the newest thinking text (usually a
-		// tool-call note) is still fresh: let it stay on stage for a beat so
-		// it does not flash by unread, then the answer replaces it (SetText
-		// resets the player because the text is no longer a prefix).
+		// The answer started while a fresh thinking note is still on stage: let
+		// it stay for a beat so it does not flash by unread. SetText then resets
+		// the player because the new text is not a prefix of the old.
 		thinkText, _ := splitCues(s.Thinking)
 		a.lastVisible, a.lastCues, a.lastDone = thinkText, nil, true
 		a.lyric.SetStreamDone(true)
@@ -462,9 +519,9 @@ func (a *ChatApp) syncChat() {
 		a.bot.SetMode("hold")
 		a.bot.setState("thinking", false)
 	case chatStreaming:
-		// Fallback for backends that send no cues; once the model directs
-		// the face, its cues own the state until the answer rests.
 		if !a.cued {
+			// Fallback for backends that send no cues; model cues own the face
+			// once they appear.
 			a.bot.setState("working", false)
 		}
 	case chatDone:
@@ -479,35 +536,28 @@ func (a *ChatApp) syncChat() {
 	}
 }
 
-// thinkMinShow is how long the newest thinking text stays on stage (in
-// animation-clock seconds) before the answer may replace it, so a tool-call
-// note that arrives just before the answer is readable instead of flashing by.
+// thinkMinShow is how long (animation-clock seconds) the newest thinking text
+// stays on stage before the answer may replace it.
 const thinkMinShow = 1.0
 
-// Thinking lyrics presentation: the player chases the stream (SetChase), so
-// the highlight and scroll follow the model's output speed instead of the
-// reading schedule, never slower than thinkClockSpeed; and the column breathes
-// in opacity between thinkOpacityMin and 1 over thinkPulsePeriod
-// (animation-clock seconds) so it visibly reads as "still thinking". The
-// answer takes over at reading pace (speed 1, no chase) and full opacity.
+// The player chases the stream while thinking, so the highlight follows the
+// model's output speed instead of the reading schedule, never slower than
+// thinkClockSpeed. The column breathes in opacity over thinkPulsePeriod to
+// read as "still thinking"; the answer takes over at speed 1, full opacity.
 const (
 	thinkClockSpeed  = 2.5
 	thinkOpacityMin  = 0.45
 	thinkPulsePeriod = 1.4
 )
 
-// thinkOpacity is the breathing opacity of the thinking lyrics at the
-// current animation time: dim at the start of each period, rising to fully
-// opaque halfway through and falling back.
 func (a *ChatApp) thinkOpacity() float64 {
 	phase := math.Mod(a.animTime/thinkPulsePeriod, 1)
 	return thinkOpacityMin + (1-thinkOpacityMin)*(0.5-0.5*math.Cos(2*math.Pi*phase))
 }
 
-// lyricContent picks what the lyric column shows for a controller snapshot:
-// the answer once there is any text, otherwise the thinking text (model
-// reasoning and tool-call notes) with its cue tags stripped and the stream
-// still open. thinking reports which of the two is shown.
+// lyricContent picks what the lyric column shows: the answer once there is
+// text, otherwise the thinking text with cue tags stripped. thinking reports
+// which of the two is shown.
 func lyricContent(s chatSnapshot) (text string, cues []amCue, done, thinking bool) {
 	visible, cues := splitCues(s.Answer)
 	if s.Status == chatDone {
@@ -532,6 +582,7 @@ func (a *ChatApp) Draw(screen *ebiten.Image) {
 	a.lyric.Draw(screen, v.X(chatColX), v.Y(chatColY))
 
 	a.drawPrompt(screen)
+	a.drawConfigLink(screen)
 	if a.ui.visible {
 		a.ui.ui.Draw(screen)
 	}

@@ -5,12 +5,9 @@ import (
 	"time"
 )
 
-// toolAudit is the in-memory log of the tool calls an agent backend made,
-// shown in the debug panel's Tool audit section. The Eino backend records
-// every call through toolAuditMiddleware (eino.go): tool name, raw arguments,
-// result or error, duration and whether it is still running. The tools reach
-// the network on the user's behalf, so this is what lets the user see exactly
-// what the model invoked. Only the newest toolAuditCap calls are kept.
+// toolAudit is the in-memory log of the tool calls an agent backend made, so
+// the user can see exactly what the model invoked. Only the newest
+// toolAuditCap calls are kept.
 const toolAuditCap = 64
 
 type toolAuditEntry struct {
@@ -32,7 +29,6 @@ type toolAudit struct {
 
 func newToolAudit() *toolAudit { return &toolAudit{} }
 
-// begin records a call that is about to run and returns its id.
 func (a *toolAudit) begin(name, args string) int {
 	a.mu.Lock()
 	defer a.mu.Unlock()

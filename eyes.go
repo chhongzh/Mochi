@@ -2,8 +2,6 @@ package main
 
 import "math"
 
-// Eye system math (mirrors eyes.js). All output values feed the vector renderer.
-
 type BlinkKey struct{ At, V float64 }
 
 func queueBlink(q *[]BlinkKey, now float64, rng RandI) {
@@ -44,7 +42,6 @@ func winkLid(base, now, winkAt float64, winkEye, i int) float64 {
 	return lid
 }
 
-// EyePaint is one eye's full placement result for the renderer.
 type EyePaint struct {
 	D, Yj    float64    // translation
 	Mat      [4]float64 // 2x3 matrix coefficients a,b,c,d (SVG matrix order minus translate)
@@ -52,7 +49,6 @@ type EyePaint struct {
 	Hidden   bool
 }
 
-// PaintEyesInput carries everything the eye placement needs.
 type PaintEyesInput struct {
 	Now          float64
 	Polys        [2][]Pt
@@ -104,7 +100,6 @@ func PaintEyes(opt *PaintEyesInput) [2]EyePaint {
 		fi.Eye = opt.Face.Eye
 	}
 	fi.LeftDX = opt.Face.LeftDX
-	// JS: const sX = uniformEyes ? $i.leftDX : 0;
 	sX := 0.0
 	if opt.UniformEyes {
 		sX = fi.LeftDX
@@ -153,7 +148,6 @@ func PaintEyes(opt *PaintEyesInput) [2]EyePaint {
 	if opt.HasPointer {
 		gazeW = 0.2
 	}
-	// JS: const badgeRing = opt.badgeRing || ringHint;
 	badgeRing := opt.BadgeRing
 	if badgeRing == nil {
 		badgeRing = opt.RingHint

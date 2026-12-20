@@ -12,7 +12,6 @@ var geoJSON []byte
 
 type Pt struct{ X, Y float64 }
 
-// UnmarshalJSON reads a point encoded as [x, y].
 func (p *Pt) UnmarshalJSON(b []byte) error {
 	var a [2]float64
 	if err := json.Unmarshal(b, &a); err != nil {

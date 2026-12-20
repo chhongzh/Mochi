@@ -12,26 +12,21 @@ import (
 	"go.uber.org/zap"
 )
 
-// The prompt box. Text arrives through Ebiten's experimental exp/textinput
-// Composer, which drives the platform input method on every supported OS
-// (Windows IMM, macOS NSTextInputClient, X11 XIM, iOS and Android soft
-// keyboards, browser IMEs), so CJK composition works and the preedit is drawn
-// inline. The committed text is drawn with AMLL's typography and motion
-// language: the same unit scanner (Latin words whole, CJK runes one by one),
-// the same font, the float-up entry and the emphasize glow of the lyric
-// player, plus horizontal scrolling when the prompt outgrows the box.
+// Text arrives through Ebiten's experimental exp/textinput Composer, which
+// drives the platform input method on every supported OS, so CJK composition
+// works and the preedit is drawn inline.
 
 const (
 	promptBoxPadX = 12.0 // design px around the text inside the rounded box
 	promptBoxPadY = 6.0
 	promptBoxH    = 44.0
-	promptRise    = 0.26 // seconds: a newly typed unit floats up into place
-	promptGlow    = 0.9  // seconds: emphasize glow sweep on a new word
+	promptRise    = 0.26 // seconds a newly typed unit takes to float up
+	promptGlow    = 0.9  // seconds of emphasize glow on a new word
 )
 
 // promptUnit is one laid-out unit of the committed prompt text. x/w are render
-// pixels relative to the text origin (before scrolling); at is the animation
-// clock (seconds) when the unit appeared.
+// pixels relative to the text origin before scrolling; at is the animation
+// clock time when the unit appeared.
 type promptUnit struct {
 	text       string
 	start, end int // byte offsets in the committed text
@@ -44,7 +39,6 @@ type promptEditor struct {
 	text  []rune
 	caret int // rune index into text
 
-	// IME state (exp/textinput Composer).
 	comp      string // preedit; empty when not composing
 	compSelLo int    // byte range of the IME-side selection inside comp
 	compSelHi int
@@ -56,8 +50,8 @@ type promptEditor struct {
 	totalW  float64 // committed text width, render px
 	scrollX float64 // horizontal scroll, render px
 
-	// caretRect reports the caret's rectangle in render/logical pixels for
-	// the IME candidate window; ChatApp sets it (it needs the view and font).
+	// caretRect reports the caret's rectangle in render pixels for the IME
+	// candidate window; ChatApp sets it (it needs the view and font).
 	caretRect func() image.Rectangle
 }
 
@@ -113,8 +107,6 @@ func runeLen(r rune) int {
 }
 
 func (e *promptEditor) str() string { return string(e.text) }
-
-// ---------- IME callbacks ----------
 
 func (e *promptEditor) onNewSession() *textinput.SessionOptions {
 	cb := runeToByte(e.text, e.caret)
@@ -173,8 +165,6 @@ func (e *promptEditor) update(active bool) (handled bool) {
 	return handled
 }
 
-// ---------- editing (only when the IME did not consume the tick) ----------
-
 // confirm ends any IME session first, committing an in-progress composition,
 // as every caller-driven edit must (the session's captured bounds would go
 // stale otherwise).
@@ -206,12 +196,9 @@ func (e *promptEditor) clear() {
 	e.caret = 0
 }
 
-// ---------- layout + animation ----------
-
-// layout re-scans the committed text with AMLL's unit scanner and places the
-// units in render pixels. Units that survive from the previous frame keep
-// their appearance time; new or changed units start their entry animation at
-// now. The horizontal scroll follows the caret smoothly (real time dtSec).
+// layout re-scans the committed text and places the units in render pixels.
+// Units that survive from the previous frame keep their appearance time; new
+// or changed units start their entry animation now. Scroll follows the caret.
 func (e *promptEditor) layout(face text.Face, now, dtSec, innerW, emPx float64) {
 	s := e.str()
 	units := scanUnits(s)
@@ -258,8 +245,6 @@ func (e *promptEditor) layout(face text.Face, now, dtSec, innerW, emPx float64) 
 	}
 }
 
-// caretX is the caret position in committed-text coordinates (render px) for
-// the caret at byte offset cb.
 func (e *promptEditor) caretX(face text.Face, cb int) float64 {
 	s := e.str()
 	for _, u := range e.units {
@@ -273,51 +258,21 @@ func (e *promptEditor) caretX(face text.Face, cb int) float64 {
 	return e.totalW
 }
 
-// ---------- drawing ----------
-
-func roundRectPath(x, y, w, h, r float32) *vector.Path {
-	if r > w/2 {
-		r = w / 2
-	}
-	if r > h/2 {
-		r = h / 2
-	}
-	p := &vector.Path{}
-	p.MoveTo(x+r, y)
-	p.LineTo(x+w-r, y)
-	p.QuadTo(x+w, y, x+w, y+r)
-	p.LineTo(x+w, y+h-r)
-	p.QuadTo(x+w, y+h, x+w-r, y+h)
-	p.LineTo(x+r, y+h)
-	p.QuadTo(x, y+h, x, y+h-r)
-	p.LineTo(x, y+r)
-	p.QuadTo(x, y, x+r, y)
-	p.Close()
-	return p
-}
-
-// drawPrompt paints the rounded prompt box, the committed text with its AMLL
-// entry and glow animations, the IME preedit and the caret. Everything is
-// placed in render pixels through a.view.
 func (a *ChatApp) drawPrompt(screen *ebiten.Image) {
 	e, v := a.editor, &a.view
 	face := a.inputFace
 	emPx := v.Len(chatInputPx)
 
-	// rounded box
-	bx := float32(v.X(chatInputX - promptBoxPadX))
-	by := float32(v.Y(chatInputY - promptBoxPadY))
-	bw := float32(v.Len(chatInputW + 2*promptBoxPadX))
-	bh := float32(v.Len(promptBoxH))
-	r := float32(v.Len(10))
-	vector.FillPath(screen, roundRectPath(bx, by, bw, bh, r), nil, &vector.DrawPathOptions{ColorScale: colorScaleOf(color.RGBA{18, 19, 24, 255}, 1), AntiAlias: true})
-	border := color.RGBA{52, 54, 64, 255}
+	line := color.RGBA{58, 62, 74, 255}
 	if a.ui.focused {
-		border = color.RGBA{36, 38, 46, 255}
+		line = color.RGBA{130, 138, 156, 255}
 	}
-	vector.StrokePath(screen, roundRectPath(bx, by, bw, bh, r), &vector.StrokeOptions{Width: float32(math.Max(1, v.Len(1.2))), LineJoin: vector.LineJoinRound}, &vector.DrawPathOptions{ColorScale: colorScaleOf(border, 1), AntiAlias: true})
+	vector.StrokeLine(screen,
+		float32(v.X(chatInputX-promptBoxPadX)), float32(v.Y(chatInputY+chatInputPx+8)),
+		float32(v.X(chatInputX+chatInputW+promptBoxPadX)), float32(v.Y(chatInputY+chatInputPx+8)),
+		float32(math.Max(1, v.Len(1))), line, true)
 
-	// text area (clipped so a long prompt scrolls inside the box)
+	// clipped so a long prompt scrolls inside the box
 	clip := image.Rect(int(math.Floor(v.X(chatInputX))), int(math.Floor(v.Y(chatInputY-4))), int(math.Ceil(v.X(chatInputX+chatInputW))), int(math.Ceil(v.Y(chatInputY+chatInputPx+8))))
 	dst := screen.SubImage(clip).(*ebiten.Image)
 	x0 := v.X(chatInputX) - e.scrollX
@@ -338,7 +293,6 @@ func (a *ChatApp) drawPrompt(screen *ebiten.Image) {
 		compW = text.Advance(e.comp, face)
 	}
 	now := a.animTime
-	// committed units: each rises into place and emphasized words glow
 	for _, u := range e.units {
 		age := now - u.at
 		if age < 0 {
@@ -372,8 +326,7 @@ func (a *ChatApp) drawPrompt(screen *ebiten.Image) {
 			drawUnit(u.text, u.x)
 		}
 	}
-	// IME preedit: tinted text, active clause underlined (whole preedit
-	// when the IME marks no selection)
+	// The whole preedit is underlined when the IME marks no selection.
 	if e.comp != "" {
 		px := x0 + caretX
 		op := &text.DrawOptions{}
@@ -389,7 +342,7 @@ func (a *ChatApp) drawPrompt(screen *ebiten.Image) {
 		uy := float32(v.Y(chatInputY + chatInputPx + 3))
 		vector.StrokeLine(screen, float32(ux0), uy, float32(ux1), uy, float32(math.Max(1.5, v.Len(1.6))), color.RGBA{130, 165, 255, 255}, true)
 	}
-	// caret at the IME selection start, solid while composing, blinking idle
+	// solid while composing, blinking when idle
 	if e.comp != "" || int(a.time*2)%2 == 0 {
 		cx := x0 + caretX
 		if e.comp != "" {
@@ -400,9 +353,8 @@ func (a *ChatApp) drawPrompt(screen *ebiten.Image) {
 	}
 }
 
-// promptGlowText blurs txt and adds it onto dst (a clipped sub-image) with
-// the given alpha — the prompt's take on AMLL's emphasize glow, using the
-// same separable blur shader as the lyric player.
+// promptGlowText blurs txt and adds it onto dst, a clipped sub-image, with the
+// given alpha; it uses the same separable blur shader as the lyric player.
 func (a *ChatApp) promptGlowText(dst *ebiten.Image, clip image.Rectangle, txt string, x, y, sigma, alpha float64) {
 	w, h := clip.Dx(), clip.Dy()
 	if w <= 0 || h <= 0 || alpha <= 0.004 {

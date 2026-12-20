@@ -14,9 +14,6 @@ import (
 	"github.com/cloudwego/eino/compose"
 )
 
-// TestOpenAIBackendEmitsThinking checks that delta.reasoning_content is
-// streamed as thinking events ahead of the answer text and stays out of the
-// answer and the chat history.
 func TestOpenAIBackendEmitsThinking(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/chat/completions" {
@@ -71,8 +68,6 @@ func TestOpenAIBackendEmitsThinking(t *testing.T) {
 		t.Errorf("event order = %v, want thinking before the answer", order)
 	}
 
-	// Through the controller: thinking is exposed for display, the history
-	// stores only the answer.
 	c := newChatController(b)
 	c.Send("1+1?")
 	s := waitChat(t, c, chatDone)
@@ -111,8 +106,6 @@ func TestOpenAIBackendNonStreamingThinking(t *testing.T) {
 	}
 }
 
-// TestControllerThinkingLifecycle checks thinking accumulates in the
-// snapshot, is reset by the next prompt, and never leaks into the answer.
 func TestControllerThinkingLifecycle(t *testing.T) {
 	fb := &fakeBackend{name: "A", thinking: "\n\nfirst thought", reply: "<happy/>reply"}
 	c := newChatController(fb)
@@ -187,39 +180,29 @@ func TestDemoThinkingPrecedesReply(t *testing.T) {
 	}
 }
 
-// TestLyricContentPicksThinkingOrAnswer covers what the lyric column shows:
-// thinking (cue tags stripped, stream open) while there is no answer, then
-// the answer with its cues.
 func TestLyricContentPicksThinkingOrAnswer(t *testing.T) {
-	// Thinking only: shown with tags stripped, not marked done.
 	text, cues, done, thinking := lyricContent(chatSnapshot{Status: chatWaiting, Thinking: "先想想<curious/>再回答"})
 	if text != "先想想再回答" || len(cues) != 0 || done || !thinking {
 		t.Errorf("thinking-only: text=%q cues=%v done=%v thinking=%v", text, cues, done, thinking)
 	}
-	// Both: the answer wins.
 	text, cues, done, thinking = lyricContent(chatSnapshot{Status: chatStreaming, Answer: "<happy/>答案", Thinking: "先想想"})
 	if text != "答案" || len(cues) != 1 || cues[0].name != "happy" || done || thinking {
 		t.Errorf("answer wins: text=%q cues=%+v done=%v thinking=%v", text, cues, done, thinking)
 	}
-	// Done with an answer: final split, done flag set.
 	text, _, done, thinking = lyricContent(chatSnapshot{Status: chatDone, Answer: "<happy/>答案", Thinking: "先想想"})
 	if text != "答案" || !done || thinking {
 		t.Errorf("done: text=%q done=%v thinking=%v", text, done, thinking)
 	}
-	// Nothing at all.
 	text, cues, done, thinking = lyricContent(chatSnapshot{Status: chatWaiting})
 	if text != "" || len(cues) != 0 || done || thinking {
 		t.Errorf("empty: text=%q cues=%v done=%v thinking=%v", text, cues, done, thinking)
 	}
-	// Error with no answer keeps the thinking visible.
 	text, _, _, thinking = lyricContent(chatSnapshot{Status: chatDone, Thinking: "想了一半", Err: fmt.Errorf("boom")})
 	if text != "想了一半" || !thinking {
 		t.Errorf("error with thinking: text=%q thinking=%v", text, thinking)
 	}
 }
 
-// TestToolNotes checks the thinking lines the Eino middleware narrates for
-// tool calls.
 func TestToolNotes(t *testing.T) {
 	if got := toolCallNote("request_get", `{"url":"https://example.com"}`); got != "\n正在调用 request_get · {\"url\":\"https://example.com\"}\n" {
 		t.Errorf("toolCallNote = %q", got)
@@ -242,8 +225,6 @@ func TestToolNotes(t *testing.T) {
 	}
 }
 
-// TestToolAuditMiddlewareNarrates checks the middleware forwards the call and
-// result notes to the thinking sink in order (and tolerates a nil sink).
 func TestToolAuditMiddlewareNarrates(t *testing.T) {
 	a := newToolAudit()
 	var notes []string
@@ -265,7 +246,6 @@ func TestToolAuditMiddlewareNarrates(t *testing.T) {
 	}
 }
 
-// thinkTestBackend lets a test push events into a controller by hand.
 type thinkTestBackend struct{ ch chan chatEvent }
 
 func (b *thinkTestBackend) Name() string { return "think-test" }
@@ -284,18 +264,12 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 	}
 }
 
-// TestThinkingLyricsPresentation covers the thinking presentation controls:
-// the karaoke clock runs thinkClockSpeed times faster, the column's opacity
-// breathes between thinkOpacityMin and 1, and syncChat applies both while the
-// thinking text (including its hold) is on stage and restores speed 1 and
-// full opacity for the answer.
 func TestThinkingLyricsPresentation(t *testing.T) {
 	src, _, err := loadLyricFont()
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	// Speed: the karaoke clock advances speed times faster on the same text.
 	advance := func(mul float64) float64 {
 		p := newAmLyricModel(src, chatViewW, chatViewH, nil)
 		p.SetSpeed(mul)
@@ -315,7 +289,6 @@ func TestThinkingLyricsPresentation(t *testing.T) {
 		t.Errorf("clock ratio = %.3f, want %.1f", ratio, thinkClockSpeed)
 	}
 
-	// Clamping and defaults.
 	p := newAmLyricModel(src, chatViewW, chatViewH, nil)
 	if p.speed != 1 || p.opacity != 1 {
 		t.Errorf("defaults: speed %v opacity %v", p.speed, p.opacity)
@@ -343,8 +316,6 @@ func TestThinkingLyricsPresentation(t *testing.T) {
 		}
 	}
 
-	// The breathing pulse: dim at the start, opaque halfway, dim again after
-	// one period, always within [thinkOpacityMin, 1].
 	a := &ChatApp{}
 	a.animTime = 0
 	if got := a.thinkOpacity(); math.Abs(got-thinkOpacityMin) > 1e-9 {
@@ -396,10 +367,6 @@ func TestThinkingLyricsPresentation(t *testing.T) {
 	}
 }
 
-// TestThinkingLyricsChase checks that the chase clock follows the streamed
-// text: it closes a long backlog within a fraction of a second (far faster
-// than the reading schedule), keeps the newest line highlighted and focused
-// even when it steps over lines, and follows text that keeps arriving.
 func TestThinkingLyricsChase(t *testing.T) {
 	src, _, err := loadLyricFont()
 	if err != nil {
@@ -425,8 +392,6 @@ func TestThinkingLyricsChase(t *testing.T) {
 	if plain.t > plain.maxEnd()*0.25 {
 		t.Errorf("non-chase clock at %.0f of %.0f ms after 45 frames; test text is too short", plain.t, plain.maxEnd())
 	}
-	// A small backlog (one new line, ~3 s of reading schedule) is closed in a
-	// few frames (~0.15 s), far quicker than the speed multiplier alone.
 	line := mk(true)
 	line.SetText("这是一段用于测试滚动速度的思考文字。")
 	for i := 0; i < 12; i++ {
@@ -435,8 +400,6 @@ func TestThinkingLyricsChase(t *testing.T) {
 	if end := line.maxEnd(); line.t < end-1e-6 {
 		t.Errorf("one-line chase clock at %.0f ms after 12 frames, maxEnd %.0f ms", line.t, end)
 	}
-	// Caught up: the newest line is the focal line and stays highlighted, so
-	// the column sits on the text that was just streamed.
 	last := len(chase.lines) - 1
 	if chase.scrollToIndex != last || !chase.highlighted[last] {
 		t.Errorf("after catch-up: scrollToIndex %d highlighted %v, want line %d lit", chase.scrollToIndex, chase.highlighted, last)
@@ -445,8 +408,6 @@ func TestThinkingLyricsChase(t *testing.T) {
 		t.Error("chase clock at maxEnd should be at rest once the stream is done")
 	}
 
-	// Text keeps arriving: after a short burst the clock is back at the front
-	// and the focus has moved to the newest line.
 	firstLines := len(chase.lines)
 	chase.SetStreamDone(false)
 	chase.SetText(long + "\n新的一段思考内容刚刚到达，歌词应该立刻滚到这里来。" + long)
@@ -463,8 +424,6 @@ func TestThinkingLyricsChase(t *testing.T) {
 		t.Errorf("after new text: scrollToIndex %d highlighted %v, want line %d lit", chase.scrollToIndex, chase.highlighted, last)
 	}
 
-	// A big clock step can jump over whole lines; the focus must still land on
-	// the newest reached line and something must stay highlighted.
 	jump := newAmLyricModel(src, chatViewW, chatViewH, nil)
 	jump.SetSpeed(thinkClockSpeed)
 	jump.SetChase(true)

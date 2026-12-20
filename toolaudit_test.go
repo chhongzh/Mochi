@@ -13,7 +13,6 @@ import (
 func TestToolAuditRecordsCalls(t *testing.T) {
 	a := newToolAudit()
 	id1 := a.begin("request_get", `{"url":"http://x/1"}`)
-	// While the call runs it is listed as running.
 	snap := a.snapshot()
 	if len(snap) != 1 || !snap[0].Running || snap[0].ID != id1 || snap[0].Name != "request_get" || snap[0].Args != `{"url":"http://x/1"}` {
 		t.Fatalf("snapshot while running = %+v", snap)
@@ -25,14 +24,12 @@ func TestToolAuditRecordsCalls(t *testing.T) {
 
 	id2 := a.begin("python_execute", `{"code":"1/0"}`)
 	a.finish(id2, "", errors.New("ZeroDivisionError"))
-	// Unknown ids are ignored.
 	a.finish(999, "nope", nil)
 
 	snap = a.snapshot()
 	if len(snap) != 2 {
 		t.Fatalf("snapshot = %+v", snap)
 	}
-	// Newest first.
 	if snap[0].ID != id2 || snap[0].Name != "python_execute" || snap[0].Running || snap[0].Err != "ZeroDivisionError" || snap[0].Result != "" {
 		t.Errorf("newest entry = %+v", snap[0])
 	}
@@ -53,7 +50,6 @@ func TestToolAuditRecordsCalls(t *testing.T) {
 	if ok, failed, running := a.counts(); ok+failed+running != 0 {
 		t.Errorf("counts after clear = %d/%d/%d", ok, failed, running)
 	}
-	// Ids keep increasing after a clear.
 	if id3 := a.begin("x", ""); id3 != id2+1 {
 		t.Errorf("id after clear = %d, want %d", id3, id2+1)
 	}
@@ -118,8 +114,6 @@ func TestToolAuditMiddleware(t *testing.T) {
 	}
 }
 
-// TestControllerToolAuditAccessor checks the controller exposes the audit and
-// tool list only for backends that have them (the Eino agent).
 func TestControllerToolAuditAccessor(t *testing.T) {
 	c := newChatController(&fakeBackend{name: "plain"})
 	if c.ToolAudit() != nil || c.ToolInventory() != nil {

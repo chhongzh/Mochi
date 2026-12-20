@@ -38,8 +38,6 @@ type PoseExtra struct {
 	BlinkX    float64
 }
 
-// Tricks (mirrors tricks.js).
-
 var HOP_SEGS = []struct {
 	H float64
 	D float64
@@ -61,7 +59,7 @@ func hopY(hopAt, now float64) (float64, bool) {
 	}
 	Et := (now - hopAt) / 1000
 	if Et >= HOP_DUR {
-		return 0, false // expired
+		return 0, false
 	}
 	En := 0.0
 	for _, seg := range HOP_SEGS {

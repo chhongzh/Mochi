@@ -195,7 +195,6 @@ func isPathCmd(t string) bool {
 	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 }
 
-// tokenizePath splits an SVG path string into command letters and numbers.
 func tokenizePath(d string) []string {
 	var out []string
 	i := 0

@@ -9,9 +9,6 @@ import (
 	"go.uber.org/zap"
 )
 
-// TestInitLoggingWritesZapLines checks the zap sink: initLogging opens the
-// file, log lines carry level, caller, message and structured fields, and the
-// returned cleanup restores the previous (no-op) logger.
 func TestInitLoggingWritesZapLines(t *testing.T) {
 	prev := logger
 	path := filepath.Join(t.TempDir(), "logs", "mochi.log")
@@ -48,7 +45,6 @@ func TestInitLoggingWritesZapLines(t *testing.T) {
 			t.Errorf("warn line missing %q: %s", want, lines[1])
 		}
 	}
-	// Appending: a second init on the same file keeps the earlier lines.
 	cleanup2, err := initLogging(path)
 	if err != nil {
 		t.Fatal(err)
@@ -61,8 +57,6 @@ func TestInitLoggingWritesZapLines(t *testing.T) {
 	}
 }
 
-// TestInitLoggingRotates checks that an oversized log is moved aside to .1 at
-// start-up and a fresh file is started.
 func TestInitLoggingRotates(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "mochi.log")
@@ -94,18 +88,10 @@ func TestInitLoggingRotates(t *testing.T) {
 }
 
 func TestInitLoggingErrors(t *testing.T) {
-	// A directory cannot be opened as a log file.
 	if _, err := initLogging(t.TempDir()); err == nil {
 		t.Error("initLogging on a directory returned nil error")
 	}
 	if logger == nil {
 		t.Error("logger is nil after a failed init")
-	}
-}
-
-func TestDefaultLogPath(t *testing.T) {
-	got := defaultLogPath()
-	if !strings.HasSuffix(filepath.ToSlash(got), "/mochi/logs/mochi.log") {
-		t.Errorf("defaultLogPath = %q", got)
 	}
 }

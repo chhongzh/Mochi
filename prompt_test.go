@@ -116,7 +116,6 @@ func TestPromptLayoutUnitsAndEntryTimes(t *testing.T) {
 			t.Errorf("unit %d width = %.3f, want %.3f", i, e.units[i].w, text.Advance(w, face))
 		}
 	}
-	// The Latin word starts after the space that separates it from 好.
 	if !near(e.units[2].x, e.units[1].x+e.units[1].w+text.Advance(" ", face), 1e-6) {
 		t.Errorf("hello x = %.3f, want %.3f", e.units[2].x, e.units[1].x+e.units[1].w+text.Advance(" ", face))
 	}
@@ -127,8 +126,6 @@ func TestPromptLayoutUnitsAndEntryTimes(t *testing.T) {
 		t.Errorf("short prompt scrolled to %.2f", e.scrollX)
 	}
 
-	// Typing on: existing units keep their appearance time, the new word is
-	// stamped with the current clock.
 	e.text = []rune("你好 hello world")
 	e.caret = len(e.text)
 	e.layout(face, 2.5, 1.0/60, 600, chatInputPx)
@@ -163,14 +160,12 @@ func TestPromptCaretXAndScrollFollowsCaret(t *testing.T) {
 	e.caret = 0
 
 	e.layout(face, 0, 1.0/60, 600, chatInputPx)
-	// caret at start, between "he" and "llo", and at end of the Latin word
 	if got := e.caretX(face, 0); !near(got, 0, 1e-6) {
 		t.Errorf("caretX(0) = %.3f, want 0", got)
 	}
 	if got, want := e.caretX(face, 2), text.Advance("he", face); !near(got, want, 1e-6) {
 		t.Errorf("caretX(2) = %.3f, want %.3f", got, want)
 	}
-	// the caret at the end of "hello" sits after the space, before "world"
 	if got, want := e.caretX(face, 5), text.Advance("hello ", face); !near(got, want, 1e-6) {
 		t.Errorf("caretX(5) = %.3f, want %.3f", got, want)
 	}
@@ -178,7 +173,6 @@ func TestPromptCaretXAndScrollFollowsCaret(t *testing.T) {
 		t.Errorf("caretX(end) = %.3f, want %.3f", got, want)
 	}
 
-	// A prompt wider than the box scrolls so the caret stays visible.
 	e.text = []rune("the quick brown fox jumps over the lazy dog again and again")
 	e.caret = len(e.text)
 	innerW := 160.0
@@ -196,7 +190,6 @@ func TestPromptCaretXAndScrollFollowsCaret(t *testing.T) {
 		t.Errorf("scrollX = %.1f overshoots max %.1f", e.scrollX, e.totalW-innerW)
 	}
 
-	// Moving the caret back to the start scrolls back to the beginning.
 	e.caret = 0
 	for i := 0; i < 240; i++ {
 		e.layout(face, 10+float64(i)/60, 1.0/60, innerW, chatInputPx)
@@ -205,7 +198,6 @@ func TestPromptCaretXAndScrollFollowsCaret(t *testing.T) {
 		t.Errorf("scrollX after caret moved home = %.2f, want ~0", e.scrollX)
 	}
 
-	// Deleting down to a short prompt resets the scroll fully.
 	e.text = []rune("short")
 	e.caret = len(e.text)
 	for i := 0; i < 240; i++ {

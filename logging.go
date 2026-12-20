@@ -10,9 +10,7 @@ import (
 
 // logger is the process-wide zap logger. It is a no-op until initLogging runs
 // (main does that first thing), so tests and helpers can log without nil
-// checks. The app writes a human-readable console-encoded log to a file:
-// chat sends and completions, backend switches, every tool call and result
-// (the same events the debug panel's Tool audit section shows), and errors.
+// checks.
 var logger = zap.NewNop()
 
 // logPath is the sink initLogging chose: a file path, or "stderr".
@@ -22,9 +20,8 @@ var logPath string
 // 5 MB, so the log stays small without a rotation dependency.
 const logMaxBytes = 5 << 20
 
-// defaultLogPath is where the app writes its log when -log is not given:
-// <user cache dir>/mochi/logs/mochi.log (on Windows
-// %LOCALAPPDATA%\mochi\logs\mochi.log).
+// defaultLogPath is where the app logs when -log is not given:
+// <user cache dir>/mochi/logs/mochi.log.
 func defaultLogPath() string {
 	dir, err := os.UserCacheDir()
 	if err != nil || dir == "" {

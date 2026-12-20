@@ -13,14 +13,12 @@ import (
 
 	"github.com/ebitengine/debugui"
 	"github.com/hajimehoshi/ebiten/v2"
-	"github.com/hajimehoshi/ebiten/v2/inpututil"
 	"go.uber.org/zap"
 )
 
 // llmPanel is the debugui window that edits the OpenAI-compatible endpoint
 // while the app runs. The text fields hold a draft; Apply builds a backend
-// from the draft and hands it to the chat controller. The model list is
-// fetched from {base}/models on a goroutine and picked up in updateUI.
+// from it. The model list is fetched on a goroutine and picked up in updateUI.
 type llmPanel struct {
 	ui      debugui.DebugUI
 	visible bool
@@ -29,17 +27,16 @@ type llmPanel struct {
 	base, model, key string
 	models           []string
 	modelsBase       string // base URL the model list came from
-	sel              int    // dropdown index into models
-	resIdx           int    // dropdown index into renderResolutions
+	sel              int
+	resIdx           int
 	status           string
 	fetching         bool
 	results          chan modelsResult
 
-	// Eino agent: when checked, Apply (and the checkbox itself) switches to
-	// the Eino ReAct backend with its built-in network tools.
+	// Eino agent: when checked, Apply switches to the Eino ReAct backend with
+	// its built-in network tools.
 	eino bool
 
-	// Chat context section.
 	editIdx int    // history index being edited, -1 when none
 	editBuf string // TextField buffer while editing
 }
@@ -61,22 +58,15 @@ func newLLMPanel(base, model, key string, visible bool) llmPanel {
 	}
 }
 
-// llmPanelRect is the panel window's resting rectangle in debugui units (it
-// is drawn at a.view.debugScale, so on a high render resolution it keeps
-// roughly the same on-screen size). The top rows are the live FPS readout and
-// the display controls (fullscreen, render resolution, animation speed); the
-// LLM fields and the chat context section follow and scroll inside the window
-// when they do not fit. 430x410 units stay inside every render preset even at
-// debugScale 2 or 3.
+// llmPanelRect is the panel's resting rectangle in debugui units, drawn at
+// a.view.debugScale. At 430x410 units it stays inside every render preset,
+// even at debugScale 2 or 3.
 var llmPanelRect = image.Rect(10, 10, 440, 420)
 
-// updateUI runs one debugui frame. F1 (or backquote) toggles the panel; while
-// a text field is focused the chat prompt box ignores typing.
+// updateUI runs one debugui frame. The settings button opens and closes the
+// panel; while a text field is focused the prompt box ignores typing.
 func (a *ChatApp) updateUI() {
 	p := &a.ui
-	if inpututil.IsKeyJustPressed(ebiten.KeyF1) || inpututil.IsKeyJustPressed(ebiten.KeyBackquote) {
-		p.visible = !p.visible
-	}
 	if !p.visible {
 		p.focused = false
 		return
@@ -84,7 +74,7 @@ func (a *ChatApp) updateUI() {
 	a.pollModels()
 	state, err := p.ui.Update(func(ctx *debugui.Context) error {
 		ctx.SetScale(a.view.debugScale)
-		ctx.Window("LLM Config (F1) - "+a.ctrl.BackendName(), llmPanelRect, func(layout debugui.ContainerLayout) {
+		ctx.Window("API 设置 - "+a.ctrl.BackendName(), llmPanelRect, func(layout debugui.ContainerLayout) {
 			ctx.SetGridLayout([]int{82, -1}, nil)
 			ctx.Text("FPS")
 			ctx.Text(fmt.Sprintf("%.1f fps · %.1f tps", ebiten.ActualFPS(), ebiten.ActualTPS()))
@@ -116,9 +106,10 @@ func (a *ChatApp) updateUI() {
 			}
 			ctx.SetGridLayout([]int{-1}, nil)
 			ctx.Checkbox(&p.eino, "Eino agent (web tools)").On(func() { a.applyLLM() })
-			ctx.SetGridLayout([]int{-1, -1}, nil)
+			ctx.SetGridLayout([]int{-1, -1, -1}, nil)
 			ctx.Button("Apply").On(func() { a.applyLLM() })
 			ctx.Button("Fetch models").On(func() { a.fetchModels() })
+			ctx.Button("Close").On(func() { p.visible = false; p.focused = false })
 			ctx.SetGridLayout([]int{-1}, nil)
 			ctx.Text(p.statusLine())
 			if audit := a.ctrl.ToolAudit(); audit != nil {
@@ -157,7 +148,6 @@ func (a *ChatApp) fetchModels() {
 	}()
 }
 
-// reloadModels refetches the list when the Base URL was committed to a new host.
 func (a *ChatApp) reloadModels() {
 	p := &a.ui
 	base := normalizeLLMBase(p.base)
@@ -186,7 +176,11 @@ func (a *ChatApp) pollModels() {
 			p.models, p.modelsBase = r.models, r.base
 			logger.Info("panel: models fetched", zap.String("base", r.base), zap.Int("count", len(r.models)))
 			p.sel = 0
-			p.syncSel()
+			if strings.TrimSpace(p.model) == "" {
+				p.model = p.models[0]
+			} else {
+				p.syncSel()
+			}
 			p.status = fmt.Sprintf("Connected - %d models", len(r.models))
 		default:
 			return
@@ -194,7 +188,6 @@ func (a *ChatApp) pollModels() {
 	}
 }
 
-// pickModel copies the model chosen in the dropdown into the Model field.
 func (p *llmPanel) pickModel(i int) {
 	if i < 0 || i >= len(p.models) {
 		return
@@ -203,7 +196,6 @@ func (p *llmPanel) pickModel(i int) {
 	p.model = p.models[i]
 }
 
-// syncSel points the dropdown at the model named in the Model field.
 func (p *llmPanel) syncSel() {
 	model := strings.TrimSpace(p.model)
 	for i, id := range p.models {
@@ -214,8 +206,18 @@ func (p *llmPanel) syncSel() {
 	}
 }
 
-// buildLLMBackend turns the panel's draft into a backend, or explains which
-// field is missing.
+// chosenModel is the Model field when it has text, otherwise the model picked
+// in the dropdown, so fetching and selecting a model is enough to Apply.
+func (p *llmPanel) chosenModel() string {
+	if m := strings.TrimSpace(p.model); m != "" {
+		return m
+	}
+	if p.sel >= 0 && p.sel < len(p.models) {
+		return p.models[p.sel]
+	}
+	return ""
+}
+
 func buildLLMBackend(base, model, key string) (*openAIBackend, error) {
 	base = normalizeLLMBase(base)
 	model = strings.TrimSpace(model)
@@ -228,17 +230,15 @@ func buildLLMBackend(base, model, key string) (*openAIBackend, error) {
 	return newOpenAIBackend(base, model, strings.TrimSpace(key)), nil
 }
 
-// applyLLM switches the chat controller to the endpoint described by the
-// draft: the plain OpenAI-compatible backend, or the Eino ReAct agent (with
-// its built-in tools) when "Eino agent" is checked.
 func (a *ChatApp) applyLLM() {
 	p := &a.ui
+	model := p.chosenModel()
 	var b chatBackend
 	var base string
 	if p.eino {
-		// Reuse the running backend's audit log so switching backends keeps
-		// the call history visible.
-		eb, err := buildEinoBackendWithAudit(p.base, p.model, p.key, a.ctrl.ToolAudit())
+		// Reuse the running backend's audit log so switching keeps the call
+		// history visible.
+		eb, err := buildEinoBackendWithAudit(p.base, model, p.key, a.ctrl.ToolAudit())
 		if err != nil {
 			p.status = "Apply failed: " + compactErr(err)
 			return
@@ -246,7 +246,7 @@ func (a *ChatApp) applyLLM() {
 		b, base = eb, eb.base
 		p.base, p.model = eb.base, eb.model
 	} else {
-		ob, err := buildLLMBackend(p.base, p.model, p.key)
+		ob, err := buildLLMBackend(p.base, model, p.key)
 		if err != nil {
 			p.status = "Apply failed: " + err.Error()
 			return
@@ -259,6 +259,13 @@ func (a *ChatApp) applyLLM() {
 	a.bot.setState("idle", false)
 	p.status = "Switched to " + b.Name()
 	logger.Info("panel: apply", zap.String("backend", b.Name()), zap.String("base", base))
+	if a.persist {
+		if err := saveSettings(savedSettings{Base: p.base, Model: p.model, Key: p.key}); err != nil {
+			logger.Warn("settings: save failed", zap.Error(err))
+		} else {
+			logger.Info("settings: saved", zap.String("base", p.base), zap.String("model", p.model))
+		}
+	}
 	if p.modelsBase != base {
 		a.fetchModels()
 	} else {
@@ -274,7 +281,7 @@ func (p *llmPanel) modelsNote() string {
 }
 
 // compactErr renders an error for the panel's single status line: net/http's
-// "Get <url>:" wrapper is dropped since the URL is already in the form.
+// "Get <url>:" wrapper is dropped because the URL is already in the form.
 func compactErr(err error) string {
 	var ue *url.Error
 	if errors.As(err, &ue) {
@@ -284,7 +291,7 @@ func compactErr(err error) string {
 }
 
 // statusLine is the one-line status under the buttons; it is cut so the
-// window keeps its compact height instead of wrapping onto a clipped row.
+// window keeps its compact height.
 func (p *llmPanel) statusLine() string {
 	s := p.status
 	if s == "" && p.fetching {
@@ -299,11 +306,9 @@ func (p *llmPanel) statusLine() string {
 	return s
 }
 
-// toolAuditSection is the panel's Tool audit view: the tools the current
-// backend registered and every call it made (newest first) with its
-// arguments, result or error and duration. It is the on-screen counterpart of
-// the "tool: call" / "tool: result" lines the Eino middleware writes to the
-// zap log.
+// toolAuditSection lists the tools the backend registered and every call it
+// made (newest first) with arguments, result and duration; the on-screen
+// counterpart of the "tool: call" / "tool: result" zap lines.
 func (a *ChatApp) toolAuditSection(ctx *debugui.Context, audit *toolAudit) {
 	entries := audit.snapshot()
 	okN, failN, runN := audit.counts()
@@ -358,7 +363,6 @@ func (a *ChatApp) toolAuditSection(ctx *debugui.Context, audit *toolAudit) {
 	})
 }
 
-// formatToolDuration renders a tool call's runtime for the audit list.
 func formatToolDuration(d time.Duration) string {
 	if d < time.Second {
 		ms := d.Milliseconds()
@@ -370,10 +374,8 @@ func formatToolDuration(d time.Duration) string {
 	return fmt.Sprintf("%.1fs", d.Seconds())
 }
 
-// contextSection is the panel's chat context view: the conversation history
-// the next prompt is sent with. Each message can be edited (the edit applies
-// to the next prompt) or deleted; the last message can be dropped and the
-// whole history cleared. For the OpenAI-compatible backend the built-in
+// contextSection shows the conversation history the next prompt is sent with.
+// Each message can be edited (for the next prompt) or deleted. The built-in
 // system prompt is shown too, since it is part of every request.
 func (a *ChatApp) contextSection(ctx *debugui.Context) {
 	p := &a.ui
@@ -432,8 +434,6 @@ func (a *ChatApp) contextSection(ctx *debugui.Context) {
 	})
 }
 
-// historyChars is the total rune count of the history, shown in the context
-// header next to the message count.
 func historyChars(hist []chatMsg) int {
 	n := 0
 	for _, m := range hist {
@@ -442,8 +442,6 @@ func historyChars(hist []chatMsg) int {
 	return n
 }
 
-// contextPreview collapses whitespace and cuts a message to maxRunes runes
-// for the inline preview under its header row.
 func contextPreview(s string, maxRunes int) string {
 	s = strings.Join(strings.Fields(s), " ")
 	r := []rune(s)

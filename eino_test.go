@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -23,9 +24,6 @@ func TestBuildEinoBackendValidation(t *testing.T) {
 	}
 }
 
-// TestBuildEinoBackendNetworkTools checks the registered tool set: Eino's
-// ready-made network tools only. There must be no file or command tools, so
-// the agent cannot read or write files or run code on this machine.
 func TestBuildEinoBackendNetworkTools(t *testing.T) {
 	b, err := buildEinoBackend(" 127.0.0.1:8001 ", " deepseek-v4.1-flash ", " k ")
 	if err != nil {
@@ -43,11 +41,6 @@ func TestBuildEinoBackendNetworkTools(t *testing.T) {
 	slices.Sort(got)
 	if !slices.Equal(got, want) {
 		t.Errorf("tools = %v, want exactly %v", got, want)
-	}
-	for _, banned := range []string{"python_execute", "str_replace_editor", "bash", "execute_command"} {
-		if slices.Contains(got, banned) {
-			t.Errorf("local tool %q must not be registered", banned)
-		}
 	}
 }
 
@@ -71,9 +64,6 @@ func TestEinoSystemPrompt(t *testing.T) {
 	}
 }
 
-// fakeChatServer streams OpenAI chat/completions responses. The first request
-// is answered with a tool call for request_get pointing at /data on the same
-// server; the second (which must carry the tool result) with a text answer.
 type fakeChatServer struct {
 	t        *testing.T
 	srv      *httptest.Server
@@ -130,7 +120,6 @@ func (f *fakeChatServer) serveChat(w http.ResponseWriter, r *http.Request) {
 			f.t.Errorf("first request has no tools: %v", body)
 		}
 		args, _ := json.Marshal(map[string]any{"url": f.srv.URL + "/data"})
-		// The model reasons before it calls the tool (reasoning_content).
 		send(f.chunk(map[string]any{"role": "assistant", "content": "", "reasoning_content": "I should fetch "}, nil))
 		send(f.chunk(map[string]any{"reasoning_content": "the secret page."}, nil))
 		send(f.chunk(map[string]any{"tool_calls": []any{map[string]any{
@@ -179,7 +168,6 @@ func TestEinoBackendReActToolLoop(t *testing.T) {
 	if len(f.requests) != 2 {
 		t.Fatalf("chat requests = %d, want 2 (tool call + final answer)", len(f.requests))
 	}
-	// The system message carries the persona, cue protocol and tool rules.
 	first := f.requests[0]["messages"].([]any)[0].(map[string]any)
 	if first["role"] != "system" || !strings.Contains(first["content"].(string), "request_get") || !strings.Contains(first["content"].(string), "表情标签") {
 		t.Errorf("system message = %v", first)
@@ -195,8 +183,6 @@ func TestEinoBackendReActToolLoop(t *testing.T) {
 		t.Errorf("tool result was not fed back to the model: %v", f.requests[1]["messages"])
 	}
 
-	// Thinking events: the reasoning of both model rounds plus the tool-call
-	// narration, in order and separate from the answer.
 	if !strings.Contains(thinking, "I should fetch the secret page.") {
 		t.Errorf("thinking missing round-1 reasoning: %q", thinking)
 	}
@@ -225,7 +211,6 @@ func TestEinoBackendReActToolLoop(t *testing.T) {
 		t.Errorf("answer leaked into thinking: %q", thinking)
 	}
 
-	// The middleware recorded the call for the debug panel's Tool audit view.
 	entries := b.ToolAudit().snapshot()
 	if len(entries) != 1 {
 		t.Fatalf("audit entries = %+v, want 1", entries)
@@ -240,7 +225,6 @@ func TestEinoBackendReActToolLoop(t *testing.T) {
 	if inv := b.ToolInventory(); !slices.Contains(inv, "request_get") || !slices.Contains(inv, "sequentialthinking") {
 		t.Errorf("ToolInventory = %v", inv)
 	}
-	// Rebuilding the backend with the previous audit keeps the call history.
 	b2, err := buildEinoBackendWithAudit(f.srv.URL+"/v1", "fake-model", "", b.ToolAudit())
 	if err != nil {
 		t.Fatal(err)
@@ -260,8 +244,6 @@ func countEvents(events []chatEvent, pred func(chatEvent) bool) int {
 	return n
 }
 
-// collectEinoStreamFull drains a backend stream and returns the answer text,
-// the concatenated thinking text and every event.
 func collectEinoStreamFull(t *testing.T, b chatBackend, prompt string) (text, thinking string, events []chatEvent) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -279,14 +261,12 @@ func collectEinoStreamFull(t *testing.T, b chatBackend, prompt string) (text, th
 	return sb.String(), th.String(), events
 }
 
-// TestEinoBackendLiveLocalProvider runs the real ReAct agent against the
-// local OpenAI-compatible provider and checks that the model calls the
-// request_get tool, that the call and its result are narrated as thinking
-// text, and that the answer carries the fetched page's title. Skipped when the
-// provider or the internet is not reachable.
 func TestEinoBackendLiveLocalProvider(t *testing.T) {
+	if os.Getenv("MOCHI_LIVE") != "1" {
+		t.Skip("set MOCHI_LIVE=1 to run live provider tests")
+	}
 	client := &http.Client{Timeout: 2 * time.Second}
-	resp, err := client.Get(defaultLLMBase + "/models")
+	resp, err := client.Get(testLLMBase + "/models")
 	if err != nil {
 		t.Skip("local provider not reachable:", err)
 	}
@@ -297,7 +277,7 @@ func TestEinoBackendLiveLocalProvider(t *testing.T) {
 		r.Body.Close()
 	}
 
-	b, err := buildEinoBackend(defaultLLMBase, defaultLLMModel, "")
+	b, err := buildEinoBackend(testLLMBase, testLLMModel, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -342,9 +322,6 @@ func TestEinoBackendLiveLocalProvider(t *testing.T) {
 		t.Errorf("answer does not mention the fetched title: %q", answer)
 	}
 
-	// Through the controller, as the UI consumes it: the tool notes end up in
-	// Snapshot.Thinking, the answer stays separate and the history stores only
-	// the answer.
 	ctrl := newChatController(b)
 	ctrl.Send("请再用 request_get 访问 https://example.com/ 一次，并告诉我页面里第一句话。")
 	deadline := time.Now().Add(90 * time.Second)

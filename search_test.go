@@ -6,14 +6,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"testing"
 	"time"
 )
 
-// bingFixture mimics Bing's results markup: two organic results (one direct
-// link, one wrapped in the ck/a click tracker), a nested list and a script
-// inside the item, and a non-result list item.
 var bingFixture = `<!doctype html><html><body><ol id="b_results">
 <li class="b_algo" data-id iid=SERP.1><link rel="stylesheet" href="x.css"/>
 <h2><a target="_blank" href="https://go.dev/" h="ID=SERP,1">The <strong>Go</strong> Programming Language</a></h2>
@@ -33,7 +31,6 @@ func TestParseBingResults(t *testing.T) {
 	if got[0].Title != "The Go Programming Language" || got[0].URL != "https://go.dev/" || got[0].Snippet != "Go is an open source programming language & toolchain." {
 		t.Errorf("result 0 = %+v", got[0])
 	}
-	// The click tracker is unwrapped to the target URL; whitespace collapses.
 	if got[1].Title != "Example Page" || got[1].URL != "https://example.com/page?a=1&b=2" || got[1].Snippet != "First line of the snippet. Second line." {
 		t.Errorf("result 1 = %+v", got[1])
 	}
@@ -106,7 +103,6 @@ func TestBingSearchTool(t *testing.T) {
 		t.Error("empty query returned nil error")
 	}
 
-	// Default count comes from MaxResults; no results yields a readable note.
 	srv2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotCount = r.URL.Query().Get("count")
 		w.Write([]byte("<html><body>nothing</body></html>"))
@@ -122,9 +118,10 @@ func TestBingSearchTool(t *testing.T) {
 	}
 }
 
-// TestBingSearchLive queries the real Bing results page. Skipped when the
-// network is unavailable.
 func TestBingSearchLive(t *testing.T) {
+	if os.Getenv("MOCHI_LIVE") != "1" {
+		t.Skip("set MOCHI_LIVE=1 to run live search tests")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
 	client := &http.Client{Timeout: 12 * time.Second}

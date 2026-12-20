@@ -6,8 +6,6 @@ import (
 	"time"
 )
 
-// TestControllerContextEditing covers the context operations the debug panel
-// exposes: edit, delete, delete last, clear (idle and mid-stream).
 func TestControllerContextEditing(t *testing.T) {
 	fb := &fakeBackend{name: "A", reply: "reply"}
 	c := newChatController(fb)
@@ -44,7 +42,6 @@ func TestControllerContextEditing(t *testing.T) {
 		t.Fatal("DeleteMessage accepted a bad index")
 	}
 
-	// The next prompt is sent with the edited context.
 	c.Send("q3")
 	waitChat(t, c, chatDone)
 	fb.mu.Lock()
@@ -66,7 +63,6 @@ func TestControllerContextEditing(t *testing.T) {
 		t.Fatalf("after three delete-last calls: %+v", hist)
 	}
 
-	// Clearing while idle empties the history and leaves the view alone.
 	before := c.Snapshot()
 	c.ClearHistory()
 	if len(c.History()) != 0 {

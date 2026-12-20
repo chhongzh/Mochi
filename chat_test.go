@@ -3,16 +3,17 @@ package main
 import (
 	"context"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
 )
 
-// TestOpenAIBackendStreamsLocalModel exercises the OpenAI-compatible backend
-// and the chat controller against the local provider. It is skipped when the
-// endpoint is not listening.
 func TestOpenAIBackendStreamsLocalModel(t *testing.T) {
+	if os.Getenv("MOCHI_LIVE") != "1" {
+		t.Skip("set MOCHI_LIVE=1 to run against the local provider")
+	}
 	const base = "http://127.0.0.1:8001/v1"
 	probe := &http.Client{Timeout: 500 * time.Millisecond}
 	resp, err := probe.Get(base + "/models")
@@ -57,7 +58,6 @@ func TestOpenAIBackendStreamsLocalModel(t *testing.T) {
 	}
 	t.Logf("live reply in %d chunks: %q", chunks, text)
 
-	// Same path the UI uses: controller.Send -> streaming deltas -> chatDone.
 	ctrl := newChatController(b)
 	ctrl.Send("你好")
 	deadline := time.Now().Add(60 * time.Second)

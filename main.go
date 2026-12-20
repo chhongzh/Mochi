@@ -35,8 +35,8 @@ const (
 	winW        = 560
 	winH        = 620
 	demoCenterY = 330.0
-	// demoElemPx is the svg CSS box width of the single demo bot; the reference
-	// big preview uses 190.4px (68% of a 280px disk).
+	// CSS box width of the single demo bot; the reference big preview uses
+	// 190.4px (68% of a 280px disk).
 	demoElemPx = 320.0
 )
 
@@ -122,11 +122,12 @@ func main() {
 	adkApp := flag.String("adkApp", "mochi", "chat mode: ADK app name")
 	adkUser := flag.String("adkUser", "local", "chat mode: ADK user id")
 	adkSession := flag.String("adkSession", "chat", "chat mode: ADK session id")
-	llmURL := flag.String("llm", defaultLLMBase, "chat mode: OpenAI-compatible base URL for /chat/completions streaming; empty selects the offline demo replies")
+	llmURL := flag.String("llm", "", "chat mode: OpenAI-compatible base URL for /chat/completions streaming; empty leaves the endpoint unconfigured and replies guide you to the settings panel")
 	einoMode := flag.Bool("eino", true, "chat mode: answer through the Eino ReAct agent with its built-in network tools (httprequest, bing_search, wikipedia, sequentialthinking) on the -llm/-model endpoint; -eino=false uses the plain chat backend without tools")
-	llmModel := flag.String("model", defaultLLMModel, "chat mode: model id sent to the OpenAI-compatible endpoint")
+	llmModel := flag.String("model", "", "chat mode: model id sent to the OpenAI-compatible endpoint (required with -llm)")
 	llmKey := flag.String("llmKey", "", "chat mode: bearer token for the OpenAI-compatible endpoint (optional)")
-	showUI := flag.Bool("ui", true, "chat mode: show the LLM config panel (toggle at runtime with F1)")
+	offline := flag.Bool("offline", false, "chat mode: use the offline demo replies instead of a model")
+	showUI := flag.Bool("ui", false, "chat mode: start with the API settings panel open (the API 设置 button toggles it)")
 	ask := flag.String("ask", "", "chat mode: send this prompt automatically at frame -askAt")
 	askAt := flag.Int("askAt", 20, "chat mode: frame at which -ask is sent")
 	shot := flag.String("shot", "", "chat mode: write a PNG screenshot to this path and exit after -shotAt frames")
@@ -169,7 +170,7 @@ func main() {
 		d := &Demo{geo: geo, ren: ren, big: big, small: small, parity: po, rng: cr, winW: po.pngSize, winH: po.pngSize}
 		ebiten.SetWindowSize(d.winW, d.winH)
 		ebiten.SetWindowTitle(appNameEN + " parity")
-		// one Update per Draw, so every parity frame is painted exactly once
+		// One Update per Draw, so every parity frame is painted exactly once.
 		ebiten.SetTPS(ebiten.SyncWithFPS)
 		if err := ebiten.RunGame(d); err != nil {
 			logger.Fatal("parity: run", zap.Error(err))
@@ -181,8 +182,8 @@ func main() {
 		app, err := newChatApp(geo, ren, chatAppOpts{
 			adkURL: *adkURL, adkApp: *adkApp, adkUser: *adkUser, adkSession: *adkSession,
 			llmURL: *llmURL, llmModel: *llmModel, llmKey: *llmKey, showUI: *showUI,
-			eino: *einoMode,
-			ask:  *ask, askAt: *askAt, shotPath: *shot, shotAt: *shotAt, resSpec: *res,
+			eino: *einoMode, offline: *offline,
+			ask: *ask, askAt: *askAt, shotPath: *shot, shotAt: *shotAt, resSpec: *res,
 		})
 		if err != nil {
 			logger.Fatal("chat: init", zap.Error(err))
@@ -194,10 +195,9 @@ func main() {
 		// Free window resizing: Layout keeps the 1120×600 design space centred
 		// and letterboxed in whatever size the window has.
 		ebiten.SetWindowResizingMode(ebiten.WindowResizingModeEnabled)
-		// One Update per drawn frame at the display's refresh rate, like a
-		// browser rAF loop: springs and fades advance every repaint, and a
-		// screenshot frame is never skipped between an Update and its Draw.
-		// (Screenshot runs step a fixed 1/60 s so frame numbers stay put.)
+		// One Update per drawn frame at the display's refresh rate, so springs
+		// and fades advance every repaint and no frame is skipped between an
+		// Update and its Draw. Screenshot runs step a fixed 1/60 s.
 		ebiten.SetTPS(ebiten.SyncWithFPS)
 		if err := ebiten.RunGame(app); err != nil {
 			logger.Fatal("chat: run", zap.Error(err))
@@ -220,8 +220,6 @@ func main() {
 	}
 }
 
-// demoRectW is the getBoundingClientRect width of the demo svg: the CSS box
-// scaled by the CSS transform scale(poseScale).
 func (d *Demo) demoRectW() float64 {
 	return demoElemPx * poseScale(d.big.shapeName)
 }
@@ -386,7 +384,7 @@ type parityBotSnap struct {
 	OVKind    string `json:"ovKind"`
 	OVPrev    string `json:"ovPrev"`
 	TrickKind string `json:"trickKind"`
-	// extras
+
 	ExHasTurn   bool    `json:"exHasTurn"`
 	ExTurn      float64 `json:"exTurn"`
 	ExKr        float64 `json:"exKr"`
@@ -399,7 +397,6 @@ type parityBotSnap struct {
 	HasSpinTurn bool    `json:"hasSpinTurn"`
 	SpinTurnX   float64 `json:"spinTurnX"`
 
-	// paint outputs (group transform / opacity / zoom)
 	GroupX    float64 `json:"groupX"`
 	GroupY    float64 `json:"groupY"`
 	GroupRot  float64 `json:"groupRot"`
@@ -421,9 +418,8 @@ type parityBotSnap struct {
 	InkLen    int          `json:"inkLen"`
 
 	// renderer-independent geometry check: body ring / d selection
-	BodyKind string `json:"bodyKind"`
-
-	OV parityOv `json:"ov"`
+	BodyKind string   `json:"bodyKind"`
+	OV       parityOv `json:"ov"`
 }
 
 type parityOvDot struct {
@@ -483,8 +479,7 @@ func ovSnap(sl *ovSlots) parityOv {
 	for i, g := range sl.glyphs {
 		if g.set {
 			rot := r1(g.rot)
-			if g.kind == 2 { // bang glyph writes rotate(..) with toFixed(2)
-				rot = r2(g.rot)
+			if g.kind == 2 { // bang glyph writes rotate(..) with toFixed(2)				rot = r2(g.rot)
 			}
 			ov.Glyphs[i] = &parityOvGlyph{Kind: g.kind, TX: r1(g.tx), TY: r1(g.ty), Rot: rot, Scale: r3(g.scale), O: r3(g.a), InkLen: len(g.ink)}
 		}
@@ -591,8 +586,8 @@ func (d *Demo) Draw(screen *ebiten.Image) {
 		d.drawParity(screen)
 		return
 	}
-	// one bot, one black background: the reference's dark scheme (black ink ->
-	// #FFFFFF, eyes cut out in the background colour).
+	// The reference's dark scheme: black ink -> #FFFFFF, eyes cut out in the
+	// background colour.
 	bg := color.RGBA{0, 0, 0, 255}
 	vector.DrawFilledRect(screen, 0, 0, float32(d.winW), float32(d.winH), bg, false)
 
@@ -606,9 +601,9 @@ func (d *Demo) Draw(screen *ebiten.Image) {
 		snap.State, snap.EyeFrom, snap.EyeTo, snap.Spin, snap.Squash, snap.Overlay))
 }
 
-// drawParity renders the big character alone on a square canvas that mirrors a
-// clipped screenshot of the reference page's #bot <svg> box: the screenshot rect
-// is the CSS box (190.4px) scaled by poseScale, so the 259-unit viewBox maps to
+// drawParity renders the big character alone on a square canvas mirroring a
+// clipped screenshot of the reference page's #bot <svg> box: the screenshot
+// rect is the CSS box scaled by poseScale, so the 259-unit viewBox maps to
 // pngSize/poseScale CSS px and the poseScale transform then fills pngSize.
 func (d *Demo) drawParity(screen *ebiten.Image) {
 	po := d.parity

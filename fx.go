@@ -43,7 +43,6 @@ const (
 	PENCIL_MS = 2500.0
 )
 
-// fx_dotsPulse returns {lift, pop, tone} for the thinking-dots heartbeat.
 func fx_dotsPulse(nowMs, overlayAt, slot, yl float64) (lift, pop, tone float64) {
 	Dt := math.Mod(math.Mod((nowMs-overlayAt)/1400+0.119, 1)+1, 1)
 	Mt := math.Abs(Dt - slot/3)
@@ -54,11 +53,11 @@ func fx_dotsPulse(nowMs, overlayAt, slot, yl float64) (lift, pop, tone float64) 
 
 // FXExtras is the aggregate of overlay-driven body transforms (mirrors extras()).
 type FXExtras struct {
-	Lee                    float64 // dots pulse lift
-	Pop, Tone              float64 // dots pulse for the body dot
+	Lee                    float64
+	Pop, Tone              float64
 	Yre, AX, WL, WRE, Fade float64
 	Zoom                   float64
-	A2                     float64 // mixed overlay radius
+	A2                     float64
 }
 
 func fx_amount(name, cur, prev string, yl, mix float64) float64 {
@@ -181,7 +180,7 @@ func fx_extras(nowMs, stateAtMs, overlayAt float64, cur, prev string, yl, mix fl
 	return FXExtras{Lee: Lee, Pop: pop, Tone: tone, Yre: yre, AX: aX, WL: wl, WRE: wre, Fade: fade, Zoom: zoom, A2: A2}
 }
 
-// ---- Particle system (ribbons + burst confetti), math only; rendering is vector-drawn.
+// Particle system (ribbons + burst confetti); math only, rendering is vector-drawn.
 
 type Orbit struct {
 	Lam, LamVel, Tilt, Roll, Rad, RadVel, Follow, Carry, Arc float64
@@ -198,7 +197,7 @@ type Particle struct {
 	Orbit                *Orbit
 	Hue, HueSpan, HueVel float64
 	Hist                 []TrailPt
-	TrailW               float64 // current ribbon half-width
+	TrailW               float64
 }
 
 type TrailPt struct {
@@ -215,17 +214,16 @@ type ParticleSys struct {
 	Wide      bool
 	Sustain   bool
 	Last      float64
-	// belt seeding
-	Planes   []Plane
-	BeltN    int
-	Hue0     float64
-	SpawnQ   []SpawnItem
-	PrevSpin float64
-	SpinVel  float64
-	Seeding  bool
-	Cooling  bool
-	HasLast  bool
-	Rng      RandI
+	Planes    []Plane
+	BeltN     int
+	Hue0      float64
+	SpawnQ    []SpawnItem
+	PrevSpin  float64
+	SpinVel   float64
+	Seeding   bool
+	Cooling   bool
+	HasLast   bool
+	Rng       RandI
 }
 
 type Plane struct{ Tilt, Roll float64 }
@@ -426,7 +424,6 @@ func (p *ParticleSys) Clear() {
 
 func (p *ParticleSys) HasLife() bool { return len(p.Parts) > 0 || len(p.SpawnQ) > 0 }
 
-// Update advances all particles. spinAngle drives belt physics; getRadius feeds orbit size.
 func (p *ParticleSys) Update(nowMs, dt float64, spinAngle float64, sizeScale float64, wideStyle, sustainBelts bool, getRadius float64, Re float64) {
 	realDt := dt
 	if p.HasLast {
@@ -538,7 +535,6 @@ func (p *ParticleSys) step(dt, realDt, Re float64) {
 	p.Parts = keep
 }
 
-// FadeAlpha returns the draw opacity of a burst particle.
 func (part *Particle) FadeAlpha() float64 {
 	le := part.Life / part.Max
 	if le < 0.1 {
@@ -547,13 +543,11 @@ func (part *Particle) FadeAlpha() float64 {
 	return math.Pow(1-(le-0.1)/0.9, 1.7)
 }
 
-// Radius returns the current draw radius of a burst particle.
 func (part *Particle) Radius() float64 {
 	le := part.Life / part.Max
 	return math.Max(part.R*(1-le*0.4), 0.5)
 }
 
-// OrbitAlpha is the appear/fade alpha of a belt particle.
 func (part *Particle) OrbitAlpha() float64 {
 	Z := clamp(part.Life/part.Max, 0, 1)
 	if part.Orbit != nil {

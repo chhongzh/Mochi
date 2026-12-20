@@ -18,10 +18,6 @@ import (
 	"go.uber.org/zap"
 )
 
-// Chat plumbing for the lyric UI. A backend streams an assistant answer as
-// text deltas; the demo backend answers locally, the ADK backend talks to an
-// ADK api server (POST /run_sse, SSE events carrying content.parts[].text).
-
 type chatMsg struct {
 	Role string
 	Text string
@@ -42,8 +38,6 @@ type chatBackend interface {
 	Name() string
 	Stream(ctx context.Context, msgs []chatMsg) (<-chan chatEvent, error)
 }
-
-// ---------- demo backend ----------
 
 // demoBackend is driven by simulated time from ChatApp.Update (Tick) so the
 // frames are deterministic: one clock paces both the stream and the lyrics.
@@ -78,14 +72,11 @@ func (b *demoBackend) reply(prompt string) string {
 	}
 }
 
-// demoThinkMs is the pause before the demo reply starts streaming; the demo
-// thinking text streams during it.
+// demoThinkMs is the pause before the demo reply starts streaming.
 const demoThinkMs = 1500
 
 const demoThinkStepMs = 24
 
-// demoThinking is the reasoning text the offline demo backend streams before
-// its answer, so the thinking lyrics can be seen without a model.
 func demoThinking(prompt string) string {
 	zh := strings.ContainsAny(prompt, "的一是不了人我在有他这中大来上国个到说们为子和你地出道也时年")
 	switch {
@@ -124,7 +115,6 @@ func (b *demoBackend) Stream(_ context.Context, msgs []chatMsg) (<-chan chatEven
 	return ch, nil
 }
 
-// Tick advances the demo stream by dtMs of simulated time.
 func (b *demoBackend) Tick(dtMs float64) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -167,7 +157,30 @@ func (b *demoBackend) Tick(dtMs float64) {
 	}
 }
 
-// ---------- ADK backend ----------
+// setupBackend answers until the user configures an endpoint. The reply is a
+// guide, not an error: the settings link sits under the prompt box.
+type setupBackend struct{}
+
+func (b *setupBackend) Name() string { return "unconfigured" }
+
+func (b *setupBackend) Stream(_ context.Context, msgs []chatMsg) (<-chan chatEvent, error) {
+	prompt := ""
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Role == "user" {
+			prompt = msgs[i].Text
+			break
+		}
+	}
+	reply := "<curious/>我还不知道要连接哪个模型。\n<happy/>点输入框下面的“API 设置”，填好 Base URL 和 Model，再按 Apply，我就能真正说话了。\n<thinking/>任何 OpenAI 兼容接口都可以，本地服务或云端 API 都行。\n<playful/>配好之后，再发一次消息给我。<bounce/>"
+	if !strings.ContainsAny(prompt, "的一是不了人我在有他这中大来上国个到说们为子和你地出道也时年") {
+		reply = "<curious/>I don't know which model to talk to yet.\n<happy/>Click \"API 设置\" below the prompt box, fill in Base URL and Model, then press Apply.\n<thinking/>Any OpenAI-compatible endpoint works, local or hosted.\n<playful/>Send your message again once it is set up.<bounce/>"
+	}
+	ch := make(chan chatEvent, 2)
+	ch <- chatEvent{Text: reply}
+	ch <- chatEvent{Done: true}
+	close(ch)
+	return ch, nil
+}
 
 type adkBackend struct {
 	base    string
@@ -246,7 +259,6 @@ func (e *adkEvent) text() string {
 	return sb.String()
 }
 
-// thought returns the event's thinking parts (shown as thinking lyrics).
 func (e *adkEvent) thought() string {
 	if e.Content == nil {
 		return ""
@@ -411,12 +423,9 @@ func (b *adkBackend) Stream(ctx context.Context, msgs []chatMsg) (<-chan chatEve
 	return ch, nil
 }
 
-// ---------- OpenAI-compatible backend ----------
-
-// chatSystemPrompt holds the content rules (short plain prose in the user's
-// language, since the lyric player has no Markdown styling) and the expression
-// protocol of cues.go: the model picks the character's state with inline tags
-// in its answer.
+// chatSystemPrompt holds the content rules (plain prose, since the lyric player
+// has no Markdown styling) and the expression protocol of cues.go: the model
+// picks the character's state with inline tags in its answer.
 var chatSystemPrompt = func() string {
 	var sb strings.Builder
 	sb.WriteString("你是" + appNameZH + "（" + appNameEN + "），一个住在聊天窗口里的小家伙。用用户提问的语言自然回答，一般 3 到 5 句话。只输出纯文本，不要使用 Markdown 标记、列表符号、代码块或表情符号。\n")
@@ -446,13 +455,6 @@ type openAIBackend struct {
 	client *http.Client
 }
 
-// defaultLLMBase and defaultLLMModel point at the local OpenAI-compatible
-// provider the chat UI talks to unless a flag or the runtime panel overrides it.
-const (
-	defaultLLMBase  = "http://127.0.0.1:8001/v1"
-	defaultLLMModel = "deepseek-v4.1-flash"
-)
-
 // normalizeLLMBase trims the URL and fills in the conventional "/v1" path when
 // only a host was typed, e.g. "127.0.0.1:8001" becomes "http://127.0.0.1:8001/v1".
 func normalizeLLMBase(raw string) string {
@@ -475,7 +477,6 @@ func normalizeLLMBase(raw string) string {
 	return u.String()
 }
 
-// fetchModels lists the model ids served at {base}/models (OpenAI list format).
 func fetchModels(ctx context.Context, client *http.Client, base, key string) ([]string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/models", nil)
 	if err != nil {
@@ -651,8 +652,6 @@ func (b *openAIBackend) Stream(ctx context.Context, msgs []chatMsg) (<-chan chat
 	return ch, nil
 }
 
-// ---------- controller ----------
-
 type chatStatus int
 
 const (
@@ -665,7 +664,7 @@ const (
 type chatSnapshot struct {
 	Status   chatStatus
 	Answer   string
-	Thinking string // reasoning / tool-call narration of the current turn
+	Thinking string
 	Err      error
 	Gen      int // increments on every Send; lets the UI reset its view
 	DoneTime time.Time
@@ -742,15 +741,12 @@ func (c *chatController) SetBackend(b chatBackend) {
 	c.err = nil
 }
 
-// History returns a copy of the conversation sent to backends so far.
 func (c *chatController) History() []chatMsg {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return append([]chatMsg(nil), c.hist...)
 }
 
-// EditMessage replaces the text of history[i], keeping its role. The change
-// applies to the next prompt. It returns false for a bad index or blank text.
 func (c *chatController) EditMessage(i int, text string) bool {
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -766,7 +762,6 @@ func (c *chatController) EditMessage(i int, text string) bool {
 	return true
 }
 
-// DeleteMessage removes history[i]; the next prompt sees the rest.
 func (c *chatController) DeleteMessage(i int) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -778,7 +773,6 @@ func (c *chatController) DeleteMessage(i int) bool {
 	return true
 }
 
-// DeleteLastMessage removes the newest history message, if any.
 func (c *chatController) DeleteLastMessage() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -790,8 +784,7 @@ func (c *chatController) DeleteLastMessage() bool {
 	return true
 }
 
-// ClearHistory empties the conversation history. An answer still in flight
-// is cancelled and dropped, as with SetBackend.
+// ClearHistory empties the history; an answer still in flight is cancelled.
 func (c *chatController) ClearHistory() {
 	c.mu.Lock()
 	defer c.mu.Unlock()

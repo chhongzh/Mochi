@@ -11,9 +11,7 @@ import (
 
 // resolutionPreset is one entry of the render-resolution dropdown. w/h == 0
 // means Auto: render at the window's physical pixel size (in fullscreen that
-// is the monitor's native resolution). Ebiten draws the game into an offscreen
-// buffer of this size and scales it to the window or monitor, so a 4K display
-// can render at 1080p and vice versa.
+// is the monitor's native resolution).
 type resolutionPreset struct {
 	label string
 	w, h  int
@@ -33,8 +31,8 @@ var renderResolutions = []resolutionPreset{
 // buffer size is what Layout returns; Ebiten scales it to the window or
 // fullscreen monitor and maps cursor/IME coordinates back into it.
 type view struct {
-	rw, rh     int     // render buffer size in pixels
-	scale      float64 // design px -> render px
+	rw, rh     int
+	scale      float64
 	ox, oy     float64 // render px of the design origin (letterbox centring)
 	debugScale int     // integer scale for debugui, whose widgets scale in whole steps
 }
@@ -60,17 +58,14 @@ func (v *view) layout(rw, rh int) {
 	v.debugScale = ds
 }
 
-// X, Y and Len convert design coordinates and lengths to render pixels.
 func (v *view) X(x float64) float64   { return v.ox + x*v.scale }
 func (v *view) Y(y float64) float64   { return v.oy + y*v.scale }
 func (v *view) Len(l float64) float64 { return l * v.scale }
 
-// toDesign converts render-buffer coordinates (cursor position) to design px.
 func (v *view) toDesign(px, py float64) (float64, float64) {
 	return (px - v.ox) / v.scale, (py - v.oy) / v.scale
 }
 
-// parseResolution reads a -res value: "auto" or "WxH" (e.g. 1920x1080).
 func parseResolution(spec string) (resolutionPreset, bool) {
 	s := strings.ToLower(strings.TrimSpace(spec))
 	if s == "" || s == "auto" {
@@ -88,8 +83,6 @@ func parseResolution(spec string) (resolutionPreset, bool) {
 	return resolutionPreset{label: fmt.Sprintf("%d × %d", w, h), w: w, h: h}, true
 }
 
-// resolutionIndex returns the dropdown index for p, appending a custom preset
-// when p is not one of the built-ins.
 func resolutionIndex(p resolutionPreset) int {
 	for i, r := range renderResolutions {
 		if r.w == p.w && r.h == p.h {

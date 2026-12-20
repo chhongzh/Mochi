@@ -5,10 +5,9 @@ import "math"
 // Analytic damped spring ported from AMLL packages/core/src/utils/spring.ts
 // (itself MIT-licensed github.com/pushkine). AMLL evaluates a closed-form
 // solution from the moment the target changes instead of integrating per frame.
-
 type AmSpring struct {
-	pos    float64 // currentPosition
-	target float64 // targetPosition
+	pos    float64
+	target float64
 	t      float64 // seconds since solver started
 
 	k, c, m float64 // stiffness, damping, mass
@@ -25,7 +24,6 @@ type AmSpring struct {
 	hasQ  bool
 }
 
-// NewAmSpring creates a spring at pos with stiffness k, damping c and mass m.
 func NewAmSpring(pos, k, c, m float64) *AmSpring {
 	if m <= 0 {
 		m = 1
@@ -162,7 +160,6 @@ func (s *AmSpring) arrived() bool {
 	return math.Abs((x1-2*x+x0)/(h*h)) < 0.01
 }
 
-// Update advances by deltaMs milliseconds.
 func (s *AmSpring) Update(deltaMs float64) {
 	dt := deltaMs / 1000
 	s.t += dt

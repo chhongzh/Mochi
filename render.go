@@ -8,36 +8,19 @@ import (
 	"github.com/hajimehoshi/ebiten/v2/vector"
 )
 
-// Vector rendering layer: converts PaintResult into Ebiten draws.
-// Mirrors the reference SVG structure exactly:
-//
-//	svg (viewBox -15 -15 259 259, CSS-scaled by poseScale, overflow visible)
-//	  g#back        <- back ribbon segments + burst confetti
-//	  path.dots[2]  circles scaled about (R,R)
-//	  circle.rings[7]
-//	  circle.parts[7]
-//	  path.glyphs[3]
-//	  g.body (transform translate(R+tx,R+ty) rotate(rot) scale(sx,sy) translate(-R,-R), opacity)
-//	    path#body, g.eyes[clip-path=body], circle.badge
-//	  g#front       <- front ribbon segments
-//
-// Layers are rasterized in character space at r.ss px per unit over the
-// character-space rectangle r.minX..r.minX+r.layW/ss, r.minY.. — at least the
-// 259-unit viewBox, grown per frame to cover overlays, confetti and hops that
-// fly outside it (the reference svg is overflow: visible, so nothing may be
-// clipped by the viewBox square). They are composited with one affine view
-// transform: k = elemPx * poseScale * zoom / 259 px per unit; the viewBox
-// centre lands on the element centre.
+// Layers are rasterized in character space and grown per frame to cover
+// overlays, confetti and hops that fly outside the viewBox: the reference svg
+// is overflow: visible, so nothing may be clipped by the viewBox square.
 
 const (
 	vbMin      = -15.0
 	vbSize     = 259.0
-	viewSpan   = vbSize / 2       // 129.5
-	viewMid    = vbMin + viewSpan // 114.5, the viewBox centre in character space
+	viewSpan   = vbSize / 2
+	viewMid    = vbMin + viewSpan // viewBox centre in character space
 	layerSSMin = 2.0
 	layerSSMax = 4.0
-	boundStep  = 32.0  // extended layer bounds snap outward to this grid
-	boundLimit = 640.0 // character-space cap on how far layers grow from the viewBox
+	boundStep  = 32.0
+	boundLimit = 640.0
 )
 
 type Renderer struct {
@@ -49,7 +32,6 @@ type Renderer struct {
 	backLayer  *ebiten.Image
 	frontLayer *ebiten.Image
 
-	// Per-frame rasterization geometry (see layerBounds / Draw).
 	ss, minX, minY float64
 	layW, layH     int
 }
@@ -74,7 +56,6 @@ func (r *Renderer) ensureLayers() {
 	r.frontLayer = need(r.frontLayer)
 }
 
-// layerGeo maps character-space coordinates (u) to layer pixels: (u - min) * ss.
 func (r *Renderer) layerGeo() ebiten.GeoM {
 	var m ebiten.GeoM
 	m.Scale(r.ss, r.ss)
@@ -105,7 +86,6 @@ func (r *Renderer) strokePath(dst *ebiten.Image, p *vector.Path, width float64, 
 	}, &vector.DrawPathOptions{ColorScale: cs, AntiAlias: true})
 }
 
-// pathFromD builds a vector.Path from an SVG path string (M/L/C/Q/Z absolute).
 func pathFromD(d string) *vector.Path {
 	tokens := tokenizePath(d)
 	p := &vector.Path{}
@@ -236,7 +216,7 @@ func colorScaleRGB(r, g, b, a float64) ebiten.ColorScale {
 	return cs
 }
 
-// ---- overlay slots: mirror the persistent SVG elements that painters overwrite ----
+// Overlay slots mirror the persistent SVG elements that painters overwrite.
 
 type fillSlot struct {
 	set        bool
@@ -368,8 +348,6 @@ func (r *Renderer) layerBounds(res *PaintResult, sl *ovSlots) (minX, minY, maxX,
 		}
 		growPt(p.X, p.Y, p.Radius()*2+24)
 	}
-	// Snap extended sides outward to the grid, keeping the viewBox sides exact
-	// when nothing reaches them; cap the total extent.
 	snapLo := func(v, base float64) float64 {
 		if v >= base {
 			return base
@@ -418,7 +396,7 @@ func (r *Renderer) Draw(dst *ebiten.Image, res *PaintResult, cx, cy, elemPx floa
 	gm.Rotate(res.Rot * math.Pi / 180)
 	gm.Translate(res.TX, res.TY)
 
-	// 1. body fill (transformed; group opacity applied at composite time)
+	// body fill; group opacity is applied at composite time
 	var bodyPath *vector.Path
 	if res.BodyRing != nil {
 		bodyPath = pathFromSpline(res.BodyRing)
@@ -427,7 +405,7 @@ func (r *Renderer) Draw(dst *ebiten.Image, res *PaintResult, cx, cy, elemPx floa
 	}
 	r.fillPathM(cl, bodyPath, gm, colorScaleOf(ink, 1))
 
-	// 2. eyes on eyesLayer (transformed), clipped onto the body with SourceAtop
+	// eyes on eyesLayer (transformed), clipped onto the body with SourceAtop
 	for i := 0; i < 2; i++ {
 		eye := res.Eyes[i]
 		if eye.Hidden {
@@ -454,16 +432,16 @@ func (r *Renderer) Draw(dst *ebiten.Image, res *PaintResult, cx, cy, elemPx floa
 	}
 	cl.DrawImage(el, &ebiten.DrawImageOptions{Blend: ebiten.BlendSourceAtop})
 
-	// 3. badge (child of the body group, after the eyes; not clipped)
+	// badge is a child of the body group after the eyes, and not clipped
 	if res.BadgeAmt > 0.01 {
 		bp := circlePath(res.BadgePos.X, res.BadgePos.Y, 20*res.BadgeAmt)
 		r.fillPathM(cl, bp, gm, colorScaleOf(hexColor("#1d9bf0"), 1))
 	}
 
-	// 4. overlay glyphs + particles (svg root children — NOT group-transformed)
+	// overlay glyphs + particles are svg root children, not group-transformed
 	r.drawOverlays(bl, fl, res, &sl, ink)
 
-	// 5. composite onto dst: k px per character unit, viewBox centre at (cx, cy)
+	// composite onto dst: k px per character unit, viewBox centre at (cx, cy)
 	opts := &ebiten.DrawImageOptions{Filter: ebiten.FilterLinear}
 	opts.GeoM.Scale(k/r.ss, k/r.ss)
 	opts.GeoM.Translate(cx+(r.minX-viewMid)*k, cy+(r.minY-viewMid)*k)
@@ -800,7 +778,6 @@ func (r *Renderer) paintStandby(sl *ovSlots, res *PaintResult, ze float64) {
 	}
 }
 
-// drawGlyph renders glyph slots (paths behind the body group).
 func (r *Renderer) drawGlyph(dst *ebiten.Image, R float64, g *glyphSlot, ink color.Color) {
 	cs := colorScaleOf(ink, g.a)
 	switch g.kind {
@@ -895,7 +872,6 @@ func (r *Renderer) drawGlyph(dst *ebiten.Image, R float64, g *glyphSlot, ink col
 	}
 }
 
-// drawParticles renders burst confetti (back only) and ribbon trails (split front/back by depth).
 func (r *Renderer) drawParticles(back, front *ebiten.Image, res *PaintResult) {
 	for i := range res.Parts {
 		part := &res.Parts[i]

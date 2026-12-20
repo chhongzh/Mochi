@@ -19,9 +19,9 @@ import (
 // bingSearchConfig configures the web search tool. Endpoint and Client are
 // overridable so tests can serve a fixture; the zero value uses Bing.
 type bingSearchConfig struct {
-	Endpoint   string       // default https://www.bing.com/search
-	Client     *http.Client // default a client with a 20 s timeout
-	MaxResults int          // default 8, clamped to 10
+	Endpoint   string
+	Client     *http.Client
+	MaxResults int
 }
 
 // bingSearchTool returns the Eino web search tool (bing_search). The eino-ext
@@ -82,8 +82,6 @@ type webSearchResult struct {
 	Snippet string
 }
 
-// bingSearch fetches Bing's HTML results page for query and parses up to max
-// organic results.
 func bingSearch(ctx context.Context, client *http.Client, endpoint, query string, max int) ([]webSearchResult, error) {
 	u, err := url.Parse(endpoint)
 	if err != nil {
@@ -145,8 +143,6 @@ func parseBingResults(page string, max int) []webSearchResult {
 	return out
 }
 
-// parseBingBlock reads one b_algo list item: the first h2 anchor is the
-// result link, the first paragraph is its snippet.
 func parseBingBlock(li *html.Node) (webSearchResult, bool) {
 	var r webSearchResult
 	var h2 *html.Node

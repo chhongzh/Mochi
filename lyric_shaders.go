@@ -6,18 +6,12 @@ import (
 	"github.com/hajimehoshi/ebiten/v2"
 )
 
-// Kage shaders for the lyric renderer. All run in pixel units so src0Pos /
-// dstPos can be used directly as image coordinates.
+// Shaders run in pixel units, so src0Pos / dstPos are image coordinates.
 //
-// blurKage: separable Gaussian blur (Dir picks the axis, Radius the sigma in
-// px, matching CSS filter: blur(px)). It is also used with Radius 0 as a
-// plain additive / tinted sampler.
-// wipeKage: AMLL per-word karaoke mask (WebMaskAnimator). Each word's mask
-// image is a CSS linear-gradient whose alpha runs 1 -> 0.4
-// (--dark-mask-alpha) across Edge px, positioned by mask-position; the Go side
-// draws one quad per word with DrawTrianglesShader, its Custom0 carrying the
-// word's fade centre (destination px). Alpha is 1 left of the centre - Edge/2,
-// 0.4 right of centre + Edge/2, linear in between.
+// blurKage: Radius is the Gaussian sigma in px (matching CSS filter: blur);
+// Radius 0 is a plain tinted sample.
+// wipeKage: AMLL per-word karaoke mask. Edge is the fade width in px and Base
+// the far-side alpha (0.4); custom.x is the word's fade centre in destination px.
 const blurKage = `//kage:unit pixels
 
 package main

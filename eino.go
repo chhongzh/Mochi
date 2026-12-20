@@ -41,8 +41,6 @@ type einoBackend struct {
 	think    func(string)
 }
 
-// emitThinking forwards a thinking chunk (the model's reasoning text or a tool
-// call note from toolAuditMiddleware) to the running stream's sink.
 func (b *einoBackend) emitThinking(s string) {
 	b.thinkMu.Lock()
 	sink := b.think
@@ -86,15 +84,12 @@ func (t *reasoningTap) WithTools(tools []*schema.ToolInfo) (model.ToolCallingCha
 	return &reasoningTap{inner: inner, sink: t.sink}, nil
 }
 
-// buildEinoBackend validates the endpoint fields and builds an Eino backend
-// with a fresh tool audit log.
 func buildEinoBackend(base, model, key string) (*einoBackend, error) {
 	return buildEinoBackendWithAudit(base, model, key, nil)
 }
 
-// buildEinoBackendWithAudit is buildEinoBackend reusing an existing audit log
-// (nil starts a new one), so switching settings in the panel keeps the tool
-// call history visible.
+// buildEinoBackendWithAudit reuses an existing audit log (nil starts a new one)
+// so switching settings keeps the tool call history visible.
 func buildEinoBackendWithAudit(base, model, key string, audit *toolAudit) (*einoBackend, error) {
 	base = normalizeLLMBase(base)
 	model = strings.TrimSpace(model)
@@ -171,7 +166,6 @@ func toolCallNote(name, args string) string {
 	return "\n" + note + "\n"
 }
 
-// toolResultNote is the thinking line shown when a tool returns.
 func toolResultNote(name, result string, err error) string {
 	if err != nil {
 		return name + " 出错了 · " + contextPreview(err.Error(), 100) + "\n"
@@ -182,11 +176,9 @@ func toolResultNote(name, result string, err error) string {
 	return name + " 执行完毕\n"
 }
 
-// toolAuditMiddleware wraps every invokable tool call: it records the call in
-// the audit log (shown in the debug panel), logs the call and its result
-// through zap so the user can see what the model ran on their machine, and
-// narrates the call through think so it rolls in the lyric column while it
-// runs. think may be nil.
+// toolAuditMiddleware records each tool call in the audit log, logs it through
+// zap so the user can see what ran, and narrates it through think. think may be
+// nil.
 func toolAuditMiddleware(a *toolAudit, think func(string)) compose.ToolMiddleware {
 	return compose.ToolMiddleware{
 		Invokable: func(next compose.InvokableToolEndpoint) compose.InvokableToolEndpoint {
@@ -225,10 +217,6 @@ func toolAuditMiddleware(a *toolAudit, think func(string)) compose.ToolMiddlewar
 	}
 }
 
-// einoTools assembles the network tools: the httprequest toolkit
-// (GET/POST/PUT/DELETE), Bing web search, Wikipedia search and
-// sequentialthinking. A tool that cannot be built is skipped with a log line
-// so the agent still works with the rest.
 func einoTools(ctx context.Context) []tool.BaseTool {
 	var tools []tool.BaseTool
 	if kit, err := httprequest.NewToolKit(ctx, &httprequest.Config{}); err != nil {
@@ -254,8 +242,6 @@ func einoTools(ctx context.Context) []tool.BaseTool {
 	return tools
 }
 
-// einoSystemPrompt is the chat persona and cue protocol plus the tool rules:
-// tool calls are made silently and the final answer keeps the expression tags.
 func einoSystemPrompt(toolNames []string) string {
 	if len(toolNames) == 0 {
 		return chatSystemPrompt
