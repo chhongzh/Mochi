@@ -245,7 +245,6 @@ func (d *Demo) Update() error {
 		d.big.ClearPointer()
 	}
 
-	// clicking the character pokes it
 	overBot := inCircle(float64(mx), float64(my), cx, cy, botHitRadius(demoElemPx))
 	if overBot && inpututil.IsMouseButtonJustPressed(ebiten.MouseButtonLeft) {
 		d.poke.poke(d.big, d.time)

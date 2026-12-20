@@ -21,10 +21,9 @@ func applyPose(state string, mt, dtState float64, now float64, ctx *CharCtx, ext
 		ty = 8*En + math.Sin(mt*0.55)*3 - Zt*5
 		squash = 1 + math.Sin(mt*0.55)*0.016 + Zt*0.05
 		if containsInt(EYE_PLAYLIST["sleeping"], extra.EyeTo) {
+			lid = 0.08
 			if extra.EyeMorphX > 0.85 {
 				lid = 1
-			} else {
-				lid = 0.08
 			}
 		} else if dtState < 1.2 {
 			dn := math.Min(1, dtState/1)

@@ -210,7 +210,6 @@ func tokenizePath(d string) []string {
 			i++
 			continue
 		}
-		// number
 		j := i
 		if j < len(d) && (d[j] == '-' || d[j] == '+') {
 			j++

@@ -227,12 +227,15 @@ func bingRealURL(href string) string {
 		return ""
 	}
 	if strings.Contains(u.Host, "bing.com") && strings.HasPrefix(u.Path, "/ck/a") {
-		if enc := u.Query().Get("u"); strings.HasPrefix(enc, "a1") {
-			if raw, err := base64.RawURLEncoding.DecodeString(enc[2:]); err == nil && len(raw) > 0 {
-				return string(raw)
-			}
+		enc := u.Query().Get("u")
+		if !strings.HasPrefix(enc, "a1") {
+			return ""
 		}
-		return ""
+		raw, err := base64.RawURLEncoding.DecodeString(enc[2:])
+		if err != nil || len(raw) == 0 {
+			return ""
+		}
+		return string(raw)
 	}
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return ""
@@ -258,7 +261,6 @@ func hasClass(n *html.Node, class string) bool {
 	return false
 }
 
-// nodeText concatenates the text nodes below n.
 func nodeText(n *html.Node) string {
 	var sb strings.Builder
 	var walk func(*html.Node)

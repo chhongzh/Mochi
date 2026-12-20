@@ -103,50 +103,50 @@ type Character struct {
 	fromPolys      [2][]Pt
 	hasFromPolys   bool
 
-	t0, stateAt, last float64 // ms virtual clock (last kept for compat; clock is authoritative)
-	clock             float64 // virtual ms clock, advanced only by Tick
-	moodN             int
-	eyeUntil          float64
-	blinkUntil        float64
-	gazeUntil         float64
-	blinkQueue        []BlinkKey
-	winkAt            float64
-	winkEye           int
-	winkUntil         float64
-	trick             *Trick
-	hopAt             float64
-	trickAt           float64
-	trickCycle        int
-	wildWide          bool
-	ovSpin            float64
-	ovOn              bool
-	ovTurnDir         float64
-	ovTurnAcc         float64
-	pointer           struct{ X, Y, TX, TY float64 }
-	pointerRaw        *[2]float64
-	prevShape         string
-	prevFace          *FaceVals
-	prevRing          []Pt
-	prevTilt          float64
-	prevBelt          float64
-	ctx               CharCtx
-	ovKind, ovPrev    string
-	ovTarget          string
-	ovRest            bool
-	ovRestAt          float64
-	overlayAt         float64
-	pxW               float64 // svg CSS width as getBoundingClientRect reports it (190 until sampled)
-	pxAt              float64 // ms clock of last pxW sample
-	rectW             float64 // configured rect width (CharOpts.RectW)
-	partScale         float64
-	celebrateAt       float64
-	extras            TrickFrame
-	particles         ParticleSys
-	emphasis          bool
-	emphasisBlend     float64
-	recvTick          int
-	recvDir           float64
-	ink               []Pt
+	t0, stateAt    float64 // ms virtual clock
+	clock          float64 // virtual ms clock, advanced only by Tick
+	moodN          int
+	eyeUntil       float64
+	blinkUntil     float64
+	gazeUntil      float64
+	blinkQueue     []BlinkKey
+	winkAt         float64
+	winkEye        int
+	winkUntil      float64
+	trick          *Trick
+	hopAt          float64
+	trickAt        float64
+	trickCycle     int
+	wildWide       bool
+	ovSpin         float64
+	ovOn           bool
+	ovTurnDir      float64
+	ovTurnAcc      float64
+	pointer        struct{ X, Y, TX, TY float64 }
+	pointerRaw     *[2]float64
+	prevShape      string
+	prevFace       *FaceVals
+	prevRing       []Pt
+	prevTilt       float64
+	prevBelt       float64
+	ctx            CharCtx
+	ovKind, ovPrev string
+	ovTarget       string
+	ovRest         bool
+	ovRestAt       float64
+	overlayAt      float64
+	pxW            float64 // svg CSS width as getBoundingClientRect reports it (190 until sampled)
+	pxAt           float64 // ms clock of last pxW sample
+	rectW          float64 // configured rect width (CharOpts.RectW)
+	partScale      float64
+	celebrateAt    float64
+	extras         TrickFrame
+	particles      ParticleSys
+	emphasis       bool
+	emphasisBlend  float64
+	recvTick       int
+	recvDir        float64
+	ink            []Pt
 
 	rings        map[string][]Pt
 	spans        map[string]func(float64) (float64, float64)
@@ -206,10 +206,9 @@ func NewCharacter(geo *Geo, opt CharOpts) *Character {
 	c.shapeSpr = NewSpring(1)
 	c.overlayTurn = NewSpring(0)
 
-	now := c.clock // 0 at construction
+	now := c.clock
 	c.t0 = now
 	c.stateAt = now
-	c.last = now / 1000
 	hold := EYE_HOLD_MS["idle"]
 	c.eyeUntil = now + randRange(rng, hold.Lo, hold.Hi)
 	c.blinkUntil = now + randRange(rng, 1500, 7000)
@@ -574,7 +573,6 @@ func (c *Character) Tick(dt float64) *PaintResult {
 func (c *Character) TickAt(nowMs float64) *PaintResult {
 	dt := math.Min((nowMs-c.clock)/1000, 0.1)
 	c.clock = nowMs
-	c.last = c.clock / 1000
 	now := c.clock
 
 	if c.mode == "onboarding" && now-c.stateAt >= ONBOARDING_MS {
@@ -635,7 +633,8 @@ func (c *Character) TickAt(nowMs float64) *PaintResult {
 	}
 
 	if now >= c.trickAt {
-		if (V_T[c.state] || B_T[c.state]) && c.spinTurn == nil && c.hopAt < 0 && c.trick == nil {
+		active := (V_T[c.state] || B_T[c.state]) && c.spinTurn == nil && c.hopAt < 0 && c.trick == nil
+		if active {
 			z := c.ctx.Rng.Float64()
 			if V_T[c.state] {
 				if z < 0.55 {
@@ -643,16 +642,14 @@ func (c *Character) TickAt(nowMs float64) *PaintResult {
 				} else {
 					c.trick = startTrick("spinBounce", now, c.ctx.Rng)
 				}
+			} else if z < 0.34 {
+				c.trick = startTrick("spinBounce", now, c.ctx.Rng)
+			} else if z < 0.62 {
+				c.hop(now)
+			} else if z < 0.86 {
+				c.trick = startTrick("spinDizzy", now, c.ctx.Rng)
 			} else {
-				if z < 0.34 {
-					c.trick = startTrick("spinBounce", now, c.ctx.Rng)
-				} else if z < 0.62 {
-					c.hop(now)
-				} else if z < 0.86 {
-					c.trick = startTrick("spinDizzy", now, c.ctx.Rng)
-				} else {
-					c.pn(1, signFlip(c.ctx.Rng))
-				}
+				c.pn(1, signFlip(c.ctx.Rng))
 			}
 		}
 		c.trickAt = now + randRange(c.ctx.Rng, 9000, 18000)
@@ -960,7 +957,7 @@ func (c *Character) paint(now float64) *PaintResult {
 
 	c.fxPaint(now, c.ovKind, c.ovPrev, yl, mix, R)
 
-	shrink := 1 - Dke(clamp((c.partPxW()-44)/90, 0, 1))
+	shrink := 1 - Dke(clamp((c.pxW-44)/90, 0, 1))
 	pScale := poseScale(c.shapeName)
 	zCur := overlayViewZoom(c.ovKind, pScale)
 	zPrev := overlayViewZoom(c.ovPrev, pScale)
@@ -981,10 +978,7 @@ func (c *Character) paint(now float64) *PaintResult {
 		hasCyl = true
 	}
 	if ex.HasTurn {
-		if !hasCyl {
-			cyl = 0
-			hasCyl = true
-		}
+		hasCyl = true
 		cyl += ex.Turn
 	}
 	var ringHint []Pt
@@ -1071,8 +1065,6 @@ func (c *Character) paint(now float64) *PaintResult {
 	}
 }
 
-func (c *Character) partPxW() float64 { return c.pxW }
-
 // fxPaint advances overlay-side mutable state (pencil ink trail, receive dir).
 func (c *Character) fxPaint(now float64, cur, prev string, yl, mix, R float64) {
 	kl := func(name string) float64 { return fx_amount(name, cur, prev, yl, mix) }
@@ -1118,12 +1110,6 @@ func (c *Character) inkSplice2() {
 		c.ink = c.ink[:0]
 	}
 }
-
-// InkPoints exposes the pencil ink trail for rendering.
-func (c *Character) InkPoints() []Pt { return c.ink }
-
-// RecvDir exposes the receive particle angle.
-func (c *Character) RecvDir() float64 { return c.recvDir }
 
 func circleRingPts(R float64, n int) []Pt {
 	out := make([]Pt, n)

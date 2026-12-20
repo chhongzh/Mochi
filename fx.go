@@ -43,7 +43,7 @@ const (
 	PENCIL_MS = 2500.0
 )
 
-// FXDotsPulse returns {lift, pop, tone} for the thinking-dots heartbeat.
+// fx_dotsPulse returns {lift, pop, tone} for the thinking-dots heartbeat.
 func fx_dotsPulse(nowMs, overlayAt, slot, yl float64) (lift, pop, tone float64) {
 	Dt := math.Mod(math.Mod((nowMs-overlayAt)/1400+0.119, 1)+1, 1)
 	Mt := math.Abs(Dt - slot/3)
@@ -224,8 +224,6 @@ type ParticleSys struct {
 	SpinVel  float64
 	Seeding  bool
 	Cooling  bool
-	TrailID  int
-	LastReal float64
 	HasLast  bool
 	Rng      RandI
 }
@@ -488,7 +486,6 @@ func (p *ParticleSys) step(dt, realDt, Re float64) {
 			ke := math.Min(part.Life/0.34, 1)
 			be := ke * ke * (3 - 2*ke)
 			part.TrailW = math.Max(part.R*fe*1.7*p.SizeScale*be*(1-0.72*part.Ret*part.Ret), 0.5)
-			// history
 			hist := part.Hist
 			var oe float64
 			if len(hist) > 0 {
@@ -566,8 +563,4 @@ func (part *Particle) OrbitAlpha() float64 {
 		return Z / 0.1
 	}
 	return math.Pow(1-(Z-0.1)/0.9, 1.7)
-}
-
-func (part *Particle) BeltHue() float64 {
-	return part.Hue + part.HueVel*part.Life
 }

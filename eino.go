@@ -22,17 +22,11 @@ import (
 )
 
 // einoBackend runs the chat through CloudWeGo Eino (github.com/cloudwego/eino):
-// a ReAct agent over an OpenAI-compatible chat model, using Eino's ready-made
-// network tools — httprequest (request_get / requests_post / requests_put /
-// requests_delete), wikipedia_search — plus bing_search (search.go; the
-// eino-ext DuckDuckGo endpoint is unreachable here and its Bing/Google
-// components need API keys) and sequentialthinking. There are deliberately no
-// file or command tools: the
-// agent can reach the network on the user's behalf but cannot read or write
-// files or run code on this machine. Unlike the ADK backend, everything runs
-// in the Mochi process: the agent loop, tool execution and streaming. Every
-// tool call goes through toolAuditMiddleware, which records it in the audit
-// log the debug panel shows and writes it to the zap log.
+// a ReAct agent over an OpenAI-compatible chat model using the network tools
+// from einoTools. There are deliberately no file or command tools: the agent
+// can reach the network on the user's behalf but cannot read or write files or
+// run code on this machine. Everything runs in the Mochi process, and every
+// tool call goes through toolAuditMiddleware.
 type einoBackend struct {
 	base, model, key string
 	agent            *react.Agent
@@ -75,9 +69,6 @@ func (t *reasoningTap) Stream(ctx context.Context, in []*schema.Message, opts ..
 	sr, err := t.inner.Stream(ctx, in, opts...)
 	if err != nil {
 		return nil, err
-	}
-	if t.sink == nil {
-		return sr, nil
 	}
 	return schema.StreamReaderWithConvert(sr, func(m *schema.Message) (*schema.Message, error) {
 		if m != nil && m.ReasoningContent != "" {
@@ -163,10 +154,8 @@ func buildEinoBackendWithAudit(base, model, key string, audit *toolAudit) (*eino
 
 func (b *einoBackend) Name() string { return "eino:" + b.model }
 
-// ToolAudit returns the backend's tool call log (debug panel, Tool audit).
 func (b *einoBackend) ToolAudit() *toolAudit { return b.audit }
 
-// ToolInventory returns the names of the registered tools.
 func (b *einoBackend) ToolInventory() []string { return append([]string(nil), b.toolNames...) }
 
 // toolCallNote is the thinking line the lyric column shows while a tool runs,
@@ -199,16 +188,10 @@ func toolResultNote(name, result string, err error) string {
 // narrates the call through think so it rolls in the lyric column while it
 // runs. think may be nil.
 func toolAuditMiddleware(a *toolAudit, think func(string)) compose.ToolMiddleware {
-	if a == nil {
-		return compose.ToolMiddleware{}
-	}
 	return compose.ToolMiddleware{
 		Invokable: func(next compose.InvokableToolEndpoint) compose.InvokableToolEndpoint {
 			return func(ctx context.Context, input *compose.ToolInput) (*compose.ToolOutput, error) {
-				name, args, callID := "", "", ""
-				if input != nil {
-					name, args, callID = input.Name, input.Arguments, input.CallID
-				}
+				name, args, callID := input.Name, input.Arguments, input.CallID
 				id := a.begin(name, args)
 				logger.Info("tool: call",
 					zap.String("tool", name), zap.String("call", callID),
@@ -244,9 +227,8 @@ func toolAuditMiddleware(a *toolAudit, think func(string)) compose.ToolMiddlewar
 
 // einoTools assembles the network tools: the httprequest toolkit
 // (GET/POST/PUT/DELETE), Bing web search, Wikipedia search and
-// sequentialthinking. Nothing here touches the local filesystem or runs
-// commands. A tool that cannot be built is skipped with a log line so the
-// agent still works with the rest.
+// sequentialthinking. A tool that cannot be built is skipped with a log line
+// so the agent still works with the rest.
 func einoTools(ctx context.Context) []tool.BaseTool {
 	var tools []tool.BaseTool
 	if kit, err := httprequest.NewToolKit(ctx, &httprequest.Config{}); err != nil {

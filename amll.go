@@ -176,7 +176,6 @@ type amWord struct {
 	emAmt  float64
 	emBlur float64
 	emDu   float64
-	emLast bool
 	chars  []amChar
 	baseT  float64 // word.start relative to the enable moment
 	floatT float64 // float clock (ms)
@@ -232,7 +231,6 @@ type AmLyricPlayer struct {
 	pendWords   int // words appended for the pending (re-scanned) unit
 	lines       []*amLine
 	streamDone  bool
-	started     bool
 	layoutDirty bool
 
 	now float64 // real ms since the first word arrived
@@ -371,7 +369,6 @@ func (p *AmLyricPlayer) resetModel() {
 	p.pendStart = 0
 	p.pendWords = 0
 	p.streamDone = false
-	p.started = false
 	p.now = 0
 	p.t = 0
 	p.lines = nil
@@ -526,18 +523,8 @@ func scanUnits(s string) []amUnit {
 		u0 := i
 		sb, bb := space, brk
 		switch {
-		case isCJKPunctRune(r):
-			// standalone punctuation with nothing to attach to
-			i += sz
-			for i < n {
-				r3, sz3 := utf8.DecodeRuneInString(s[i:])
-				if isClosePunct(r3) {
-					i += sz3
-				} else {
-					break
-				}
-			}
-		case isWideRune(r):
+		case isCJKPunctRune(r) || isWideRune(r):
+			// standalone punctuation or one CJK rune, plus any closing marks
 			i += sz
 			for i < n {
 				r3, sz3 := utf8.DecodeRuneInString(s[i:])
@@ -1018,20 +1005,16 @@ func posYSpringPolicy(intervalMs float64) (k, c float64) {
 // stream lets the clock rest on its newest word (the clock never passes
 // maxEnd).
 func (p *AmLyricPlayer) clockRate() float64 {
-	speed := p.speed
-	if speed <= 0 {
-		speed = 1
-	}
 	backlog := p.maxEnd() - p.t
 	if p.chase {
-		return clampF((backlog+amChaseSlackMs)/amChaseMs, speed, amChaseMaxRate)
+		return clampF((backlog+amChaseSlackMs)/amChaseMs, p.speed, amChaseMaxRate)
 	}
 	rate := 1.0
 	if backlog > amBacklogLowMs {
 		x := clampF((backlog-amBacklogLowMs)/(amBacklogHighMs-amBacklogLowMs), 0, 1)
 		rate = 1 + (amClockBoostMax-1)*x
 	}
-	return rate * speed
+	return rate * p.speed
 }
 
 // empSettleMs is AMLL's EMPHASIZE_SETTLE_MS: a disabled line glides its
@@ -1068,7 +1051,6 @@ func (p *AmLyricPlayer) Update(dtMs float64) {
 	if n == 0 {
 		return
 	}
-	p.started = true
 	p.now += dtMs
 	oldT := p.t
 	p.t = math.Min(p.t+dtMs*p.clockRate(), p.maxEnd())
@@ -1122,9 +1104,7 @@ func (p *AmLyricPlayer) Update(dtMs float64) {
 				minH = id
 			}
 		}
-		if minH != p.scrollToIndex {
-			p.scrollToIndex = minH
-		}
+		p.scrollToIndex = minH
 	}
 	latest := -1
 	for id := range p.highlighted {
@@ -1140,10 +1120,7 @@ func (p *AmLyricPlayer) Update(dtMs float64) {
 		p.calcLayoutTargets()
 	}
 
-	for i, ln := range p.lines {
-		if i >= n {
-			break
-		}
+	for _, ln := range p.lines {
 		ln.posY.Update(dtMs)
 		ln.scale.Update(dtMs)
 		if ln.gradient {
@@ -1182,9 +1159,6 @@ func (p *AmLyricPlayer) enableLine(ln *amLine) {
 		w := &ln.words[wi]
 		if w.em {
 			n := float64(len(w.chars))
-			if n < 1 {
-				n = 1
-			}
 			for ci := range w.chars {
 				c := &w.chars[ci]
 				de := (w.start - ln.start) + (w.emDu/2.5/n)*float64(ci)
@@ -1440,13 +1414,8 @@ func (p *AmLyricPlayer) maskCenterX(ln *amLine, wi int, front float64) float64 {
 	}
 	initialPos := -widthBefore - w.w - pad - fw
 	minOffset := -(w.w + 2*pad + fw)
-	pos := initialPos + (front + 1.5*fw) // initialPos + M(t), M = front + 1.5·fw
-	if pos < minOffset {
-		pos = minOffset
-	}
-	if pos > 0 {
-		pos = 0
-	}
+	// initialPos + M(t), where M = front + 1.5·fw
+	pos := clampF(initialPos+(front+1.5*fw), minOffset, 0)
 	return w.x + w.w + pad + pos + fw/2
 }
 
@@ -1476,7 +1445,7 @@ func (p *AmLyricPlayer) blurTo(src *ebiten.Image, sigma float64) {
 	p.bufA.DrawRectShader(p.imgW, p.imgH, p.sh.blur, v)
 }
 
-func (p *AmLyricPlayer) drawLayer(ln *amLine, src *ebiten.Image, blur, s, alpha float64, wipe bool, front, base float64) {
+func (p *AmLyricPlayer) drawLayer(ln *amLine, src *ebiten.Image, blur, s, alpha float64, wipe bool, base float64) {
 	img := src
 	if blur > 0.12 {
 		p.blurTo(src, blur)
@@ -1592,19 +1561,19 @@ func (p *AmLyricPlayer) Draw(dst *ebiten.Image, x0, y0 float64) {
 		if g > 0.003 {
 			// dim copy underneath, glow, then the masked bright copy
 			if a := amAlphaDim * (1 - g) * wr; a > 0.003 {
-				p.drawLayer(ln, ln.restImg, b, s, a, false, 0, 0)
+				p.drawLayer(ln, ln.restImg, b, s, a, false, 0)
 			}
 			if ln.glowOn {
 				p.drawGlow(ln, b, s, g*wr)
 			}
-			p.drawLayer(ln, ln.animImg, b, s, g*wr, true, p.frontX(ln), amAlphaBase)
+			p.drawLayer(ln, ln.animImg, b, s, g*wr, true, amAlphaBase)
 			continue
 		}
 		src := ln.restImg
 		if animating {
 			src = ln.animImg
 		}
-		p.drawLayer(ln, src, b, s, amAlphaDim*wr, false, 0, 0)
+		p.drawLayer(ln, src, b, s, amAlphaDim*wr, false, 0)
 	}
 	// AMLL clips the player viewport (overflow: hidden) with no edge fade.
 	op := &ebiten.DrawImageOptions{}

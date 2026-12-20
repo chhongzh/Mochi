@@ -156,7 +156,6 @@ func TestBuildLLMBackend(t *testing.T) {
 	}
 }
 
-// TestDefaultProviderIsLocal8001 pins the out-of-the-box backend.
 func TestDefaultProviderIsLocal8001(t *testing.T) {
 	if defaultLLMBase != "http://127.0.0.1:8001/v1" {
 		t.Fatalf("defaultLLMBase = %q", defaultLLMBase)
@@ -205,7 +204,6 @@ func TestFetchModels(t *testing.T) {
 	}
 }
 
-// TestFetchModelsLiveLocalProvider checks the real 8001 provider lists the default model.
 func TestFetchModelsLiveLocalProvider(t *testing.T) {
 	probe := &http.Client{Timeout: 500 * time.Millisecond}
 	resp, err := probe.Get(defaultLLMBase + "/models")
@@ -263,7 +261,7 @@ func TestPickModelAndSyncSel(t *testing.T) {
 	if p.sel != 2 || p.model != "qwen3.8-flash" {
 		t.Fatalf("pickModel(2): sel=%d model=%q", p.sel, p.model)
 	}
-	p.pickModel(9) // out of range: ignored
+	p.pickModel(9)
 	if p.sel != 2 || p.model != "qwen3.8-flash" {
 		t.Fatalf("out-of-range pick changed sel=%d model=%q", p.sel, p.model)
 	}

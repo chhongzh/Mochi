@@ -82,7 +82,6 @@ func (b *demoBackend) reply(prompt string) string {
 // thinking text streams during it.
 const demoThinkMs = 1500
 
-// demoThinkStepMs is the pacing of the demo thinking chunks.
 const demoThinkStepMs = 24
 
 // demoThinking is the reasoning text the offline demo backend streams before
@@ -129,7 +128,7 @@ func (b *demoBackend) Stream(_ context.Context, msgs []chatMsg) (<-chan chatEven
 func (b *demoBackend) Tick(dtMs float64) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if !b.active || b.ch == nil {
+	if !b.active {
 		return
 	}
 	b.sim += dtMs
@@ -187,7 +186,7 @@ func newADKBackend(base, app, user, session string) *adkBackend {
 		app:     app,
 		user:    user,
 		session: session,
-		client:  &http.Client{Timeout: 0},
+		client:  &http.Client{},
 	}
 }
 
@@ -229,7 +228,6 @@ type adkContent struct {
 type adkEvent struct {
 	Author       string      `json:"author"`
 	Content      *adkContent `json:"content"`
-	Partial      *bool       `json:"partial"`
 	TurnComplete *bool       `json:"turnComplete"`
 	ErrorCode    string      `json:"errorCode"`
 	ErrorMessage string      `json:"errorMessage"`
@@ -317,22 +315,15 @@ func (b *adkBackend) Stream(ctx context.Context, msgs []chatMsg) (<-chan chatEve
 			if ev.Author == "user" || (ev.Content != nil && ev.Content.Role == "user") {
 				return false
 			}
-			partial := ev.Partial != nil && *ev.Partial
 			// feed emits the new part of an accumulated text: ADK streaming
 			// events carry the accumulated text of the turn so far.
 			feed := func(t string, acc *string, thinking bool) bool {
 				if t == "" {
 					return true
 				}
-				delta := ""
-				switch {
-				case strings.HasPrefix(t, *acc):
+				delta := t
+				if strings.HasPrefix(t, *acc) {
 					delta = t[len(*acc):]
-				case partial:
-					delta = t
-				default:
-					// final event with a fresh text: emit what is not shown yet
-					delta = t
 				}
 				*acc = t
 				if delta == "" {
@@ -598,10 +589,10 @@ func (b *openAIBackend) Stream(ctx context.Context, msgs []chatMsg) (<-chan chat
 					continue
 				}
 				data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
-				if data == "" || data == "[DONE]" {
-					if data == "[DONE]" {
-						break
-					}
+				if data == "[DONE]" {
+					break
+				}
+				if data == "" {
 					continue
 				}
 				var ev openAIEvent
@@ -881,9 +872,7 @@ func (c *chatController) Send(prompt string) {
 			}
 			if ev.Text != "" {
 				c.answer.WriteString(ev.Text)
-				if !gotText {
-					gotText = true
-				}
+				gotText = true
 				c.status = chatStreaming
 			}
 			if ev.Done || ev.Err != nil {
@@ -914,7 +903,6 @@ func (c *chatController) Send(prompt string) {
 	}()
 }
 
-// logChatDone writes the end of a chat turn to the zap log.
 func logChatDone(backend string, start time.Time, answer string, err error) {
 	fields := []zap.Field{
 		zap.String("backend", backend),

@@ -218,7 +218,7 @@ func (a *ChatApp) botRectW() float64 {
 // the prompt font) when the render resolution changed.
 func (a *ChatApp) applyViewScale() {
 	s := a.view.scale
-	if s == a.appliedScale || s <= 0 {
+	if s == a.appliedScale {
 		return
 	}
 	a.appliedScale = s
@@ -280,12 +280,10 @@ func (a *ChatApp) Update() error {
 	// render resolution changed.
 	a.applyViewScale()
 
-	// fullscreen toggle
 	if inpututil.IsKeyJustPressed(ebiten.KeyF11) {
 		ebiten.SetFullscreen(!ebiten.IsFullscreen())
 	}
 
-	// scripted prompt for screenshots
 	if a.opts.ask != "" && a.frame == a.opts.askAt {
 		a.send(a.opts.ask)
 	}
@@ -380,7 +378,7 @@ func (a *ChatApp) Update() error {
 }
 
 func (a *ChatApp) send(prompt string) {
-	if a.ctrl == nil || prompt == "" {
+	if prompt == "" {
 		return
 	}
 	a.poke.cancel()
@@ -503,9 +501,6 @@ const (
 // opaque halfway through and falling back.
 func (a *ChatApp) thinkOpacity() float64 {
 	phase := math.Mod(a.animTime/thinkPulsePeriod, 1)
-	if phase < 0 {
-		phase += 1
-	}
 	return thinkOpacityMin + (1-thinkOpacityMin)*(0.5-0.5*math.Cos(2*math.Pi*phase))
 }
 

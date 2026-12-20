@@ -109,7 +109,7 @@ func TestRenderSizePresetAndAuto(t *testing.T) {
 	// Auto follows the window's physical pixels (no monitor before RunGame, so
 	// the device scale factor is 1 and the outside size is used as is).
 	a.ui.resIdx = 0
-	if rw, rh := a.renderSize(1120, 600); rw < 1120 || rh < 600 || rw == 0 || rh == 0 {
+	if rw, rh := a.renderSize(1120, 600); rw < 1120 || rh < 600 {
 		t.Errorf("renderSize auto = %dx%d, want at least 1120x600", rw, rh)
 	}
 	if rw, rh := a.renderSize(0, 0); rw != chatWinW || rh != chatWinH {

@@ -45,7 +45,6 @@ func (a *toolAudit) begin(name, args string) int {
 	return id
 }
 
-// finish completes the call with the given id with its result or error.
 func (a *toolAudit) finish(id int, result string, err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -75,7 +74,6 @@ func (a *toolAudit) snapshot() []toolAuditEntry {
 	return out
 }
 
-// counts returns how many calls are ok, failed and still running.
 func (a *toolAudit) counts() (ok, failed, running int) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -92,7 +90,6 @@ func (a *toolAudit) counts() (ok, failed, running int) {
 	return
 }
 
-// clear drops every recorded call.
 func (a *toolAudit) clear() {
 	a.mu.Lock()
 	a.entries = nil

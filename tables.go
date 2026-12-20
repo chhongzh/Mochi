@@ -109,10 +109,6 @@ func poseScale(name string) float64 { return shapeZoom(name) * VIEW_SCALE }
 
 func shapeEyeScale(name string) float64 { return SHAPE_ZOOM["blob"] / shapeZoom(name) }
 
-type ViewBox struct{ MinX, MinY, W, H float64 }
-
-var VIEW = ViewBox{MinX: -15, MinY: -15, W: 259, H: 259}
-
 var OVERLAY_ZOOM = map[string]float64{
 	"dots": 1.5, "orbit": 1.14, "radar": 1.14, "progress": 1.32, "gather": 1.15,
 	"wave": 1.42, "send": 1.12, "receive": 1.12, "dock": 1.3, "ball": 1.22,

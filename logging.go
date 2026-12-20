@@ -86,7 +86,6 @@ func initLogging(path string) (func(), error) {
 	}, nil
 }
 
-// rotateLog renames an oversized log to <path>.1.
 func rotateLog(path string) {
 	info, err := os.Stat(path)
 	if err != nil || info.Size() < logMaxBytes {

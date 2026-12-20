@@ -20,7 +20,6 @@ type amllHarness struct {
 	chunk   int     // runes per chunk
 	paraMs  float64 // extra pause after a newline chunk
 	sentEnd bool
-	frame   int
 	dt      float64
 }
 
@@ -37,7 +36,6 @@ func newAmllHarness(t *testing.T, answer string) *amllHarness {
 // step streams at the configured pace, then syncs the player like
 // ChatApp.syncChat does.
 func (h *amllHarness) step() {
-	h.frame++
 	h.sim += h.dt
 	for !h.sentEnd && h.sim >= h.nextAt {
 		if h.idx >= len(h.runes) {

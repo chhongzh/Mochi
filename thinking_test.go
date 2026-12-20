@@ -88,7 +88,6 @@ func TestOpenAIBackendEmitsThinking(t *testing.T) {
 	}
 }
 
-// TestOpenAIBackendNonStreamingThinking covers the non-streaming fallback.
 func TestOpenAIBackendNonStreamingThinking(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -135,8 +134,6 @@ func TestControllerThinkingLifecycle(t *testing.T) {
 	}
 }
 
-// TestDemoThinkingPrecedesReply checks the offline demo streams thinking text
-// before its first answer chunk.
 func TestDemoThinkingPrecedesReply(t *testing.T) {
 	for _, prompt := range []string{"你好呀", "今天适合做点什么", "Hello there"} {
 		if strings.TrimSpace(demoThinking(prompt)) == "" {
@@ -260,7 +257,6 @@ func TestToolAuditMiddlewareNarrates(t *testing.T) {
 	if len(notes) != 2 || !strings.HasPrefix(notes[0], "\n正在调用 request_get") || !strings.HasPrefix(notes[1], "request_get 返回了结果 · ok") {
 		t.Errorf("notes = %q", notes)
 	}
-	// nil sink is fine
 	mw2 := toolAuditMiddleware(newToolAudit(), nil)
 	if _, err := mw2.Invokable(func(ctx context.Context, in *compose.ToolInput) (*compose.ToolOutput, error) {
 		return &compose.ToolOutput{Result: "ok"}, nil

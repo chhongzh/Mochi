@@ -105,13 +105,9 @@ type TrickFrame struct {
 	WantHop                bool
 }
 
-func emptyTrickFrame() TrickFrame {
-	return TrickFrame{}
-}
-
 func evalTrick(trick *Trick, now float64) TrickFrame {
 	if trick == nil {
-		return emptyTrickFrame()
+		return TrickFrame{}
 	}
 	Et := (now - trick.T0) / 1000
 	kind, dir, turns := trick.Kind, trick.Dir, trick.Turns

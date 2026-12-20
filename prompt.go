@@ -252,9 +252,6 @@ func (e *promptEditor) layout(face text.Face, now, dtSec, innerW, emPx float64) 
 		target = clampF(caretX-innerW+0.6*emPx, 0, total-innerW)
 	}
 	k := 1 - math.Exp(-dtSec*14)
-	if k > 1 {
-		k = 1
-	}
 	e.scrollX += (target - e.scrollX) * k
 	if math.Abs(target-e.scrollX) < 0.05 {
 		e.scrollX = target
@@ -331,75 +328,75 @@ func (a *ChatApp) drawPrompt(screen *ebiten.Image) {
 		op.GeoM.Translate(x0, y0)
 		op.ColorScale.Scale(0.42, 0.44, 0.5, 1)
 		text.Draw(dst, askPlaceholder, face, op)
-	} else {
-		s := e.str()
-		cb := runeToByte(e.text, e.caret)
-		caretX := e.caretX(face, cb)
-		compW := 0.0
-		if e.comp != "" {
-			compW = text.Advance(e.comp, face)
+		return
+	}
+	s := e.str()
+	cb := runeToByte(e.text, e.caret)
+	caretX := e.caretX(face, cb)
+	compW := 0.0
+	if e.comp != "" {
+		compW = text.Advance(e.comp, face)
+	}
+	now := a.animTime
+	// committed units: each rises into place and emphasized words glow
+	for _, u := range e.units {
+		age := now - u.at
+		if age < 0 {
+			age = 0
 		}
-		now := a.animTime
-		// committed units: each rises into place and emphasized words glow
-		for _, u := range e.units {
-			age := now - u.at
-			if age < 0 {
-				age = 0
-			}
-			p := clampF(age/promptRise, 0, 1)
-			dy := (1 - easeOut(p)) * 0.16 * emPx
-			alpha := 0.45 + 0.55*p
-			if u.em && age < promptGlow {
-				gp := age / promptGlow
-				env := empEasing(clampF(gp/0.5, 0, 1)) * (1 - easeOut(clampF((gp-0.5)/0.5, 0, 1)))
-				if env > 0.01 {
-					a.promptGlowText(dst, clip, u.text, x0+u.x, y0+dy, v.Len(2.4+1.6*env), 0.55*env)
-				}
-			}
-			drawUnit := func(txt string, ux float64) {
-				op := &text.DrawOptions{}
-				op.GeoM.Translate(x0+ux, y0+dy)
-				op.ColorScale.Scale(float32(alpha), float32(alpha), float32(alpha), float32(alpha))
-				text.Draw(dst, txt, face, op)
-			}
-			switch {
-			case cb > u.start && cb < u.end:
-				// the caret splits this unit: the preedit sits between the halves
-				left := s[u.start:cb]
-				drawUnit(left, u.x)
-				drawUnit(s[cb:u.end], u.x+text.Advance(left, face)+compW)
-			case cb <= u.start:
-				drawUnit(u.text, u.x+compW)
-			default:
-				drawUnit(u.text, u.x)
+		p := clampF(age/promptRise, 0, 1)
+		dy := (1 - easeOut(p)) * 0.16 * emPx
+		alpha := 0.45 + 0.55*p
+		if u.em && age < promptGlow {
+			gp := age / promptGlow
+			env := empEasing(clampF(gp/0.5, 0, 1)) * (1 - easeOut(clampF((gp-0.5)/0.5, 0, 1)))
+			if env > 0.01 {
+				a.promptGlowText(dst, clip, u.text, x0+u.x, y0+dy, v.Len(2.4+1.6*env), 0.55*env)
 			}
 		}
-		// IME preedit: tinted text, active clause underlined (whole preedit
-		// when the IME marks no selection)
-		if e.comp != "" {
-			px := x0 + caretX
+		drawUnit := func(txt string, ux float64) {
 			op := &text.DrawOptions{}
-			op.GeoM.Translate(px, y0)
-			op.ColorScale.Scale(0.62, 0.74, 1.0, 1)
-			text.Draw(dst, e.comp, face, op)
-			lo, hi := e.compSelLo, e.compSelHi
-			if hi <= lo {
-				lo, hi = 0, len(e.comp)
-			}
-			ux0 := px + text.Advance(e.comp[:lo], face)
-			ux1 := px + text.Advance(e.comp[:hi], face)
-			uy := float32(v.Y(chatInputY + chatInputPx + 3))
-			vector.StrokeLine(screen, float32(ux0), uy, float32(ux1), uy, float32(math.Max(1.5, v.Len(1.6))), color.RGBA{130, 165, 255, 255}, true)
+			op.GeoM.Translate(x0+ux, y0+dy)
+			op.ColorScale.Scale(float32(alpha), float32(alpha), float32(alpha), float32(alpha))
+			text.Draw(dst, txt, face, op)
 		}
-		// caret at the IME selection start, solid while composing, blinking idle
-		if e.comp != "" || int(a.time*2)%2 == 0 {
-			cx := x0 + caretX
-			if e.comp != "" {
-				cx += text.Advance(e.comp[:clampInt(e.compSelLo, 0, len(e.comp))], face)
-			}
-			cw := math.Max(2, v.Len(2))
-			vector.DrawFilledRect(screen, float32(cx+cw*0.5), float32(v.Y(chatInputY+4)), float32(cw), float32(v.Len(chatInputPx+4)), color.RGBA{255, 255, 255, 255}, false)
+		switch {
+		case cb > u.start && cb < u.end:
+			// the caret splits this unit: the preedit sits between the halves
+			left := s[u.start:cb]
+			drawUnit(left, u.x)
+			drawUnit(s[cb:u.end], u.x+text.Advance(left, face)+compW)
+		case cb <= u.start:
+			drawUnit(u.text, u.x+compW)
+		default:
+			drawUnit(u.text, u.x)
 		}
+	}
+	// IME preedit: tinted text, active clause underlined (whole preedit
+	// when the IME marks no selection)
+	if e.comp != "" {
+		px := x0 + caretX
+		op := &text.DrawOptions{}
+		op.GeoM.Translate(px, y0)
+		op.ColorScale.Scale(0.62, 0.74, 1.0, 1)
+		text.Draw(dst, e.comp, face, op)
+		lo, hi := e.compSelLo, e.compSelHi
+		if hi <= lo {
+			lo, hi = 0, len(e.comp)
+		}
+		ux0 := px + text.Advance(e.comp[:lo], face)
+		ux1 := px + text.Advance(e.comp[:hi], face)
+		uy := float32(v.Y(chatInputY + chatInputPx + 3))
+		vector.StrokeLine(screen, float32(ux0), uy, float32(ux1), uy, float32(math.Max(1.5, v.Len(1.6))), color.RGBA{130, 165, 255, 255}, true)
+	}
+	// caret at the IME selection start, solid while composing, blinking idle
+	if e.comp != "" || int(a.time*2)%2 == 0 {
+		cx := x0 + caretX
+		if e.comp != "" {
+			cx += text.Advance(e.comp[:clampInt(e.compSelLo, 0, len(e.comp))], face)
+		}
+		cw := math.Max(2, v.Len(2))
+		vector.DrawFilledRect(screen, float32(cx+cw*0.5), float32(v.Y(chatInputY+4)), float32(cw), float32(v.Len(chatInputPx+4)), color.RGBA{255, 255, 255, 255}, false)
 	}
 }
 

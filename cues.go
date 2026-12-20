@@ -145,7 +145,7 @@ func parseCueTag(body string) (cue amCue, known, isTag bool) {
 		}
 		return amCue{}, false, false
 	}
-	s = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(s), "/"))
+	s = strings.TrimSpace(strings.TrimSuffix(s, "/"))
 	low := strings.ToLower(s)
 	if low == "emo" {
 		return amCue{}, false, true
@@ -237,11 +237,7 @@ func splitCuesMode(raw string, final bool) (string, []amCue) {
 				}
 				continue
 			}
-			sb.WriteByte('<')
-			i++
-			continue
-		}
-		if !final && isPartialTag(raw[i+1:]) {
+		} else if !final && isPartialTag(raw[i+1:]) {
 			break
 		}
 		sb.WriteByte('<')

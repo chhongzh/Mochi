@@ -287,11 +287,10 @@ func compactErr(err error) string {
 // window keeps its compact height instead of wrapping onto a clipped row.
 func (p *llmPanel) statusLine() string {
 	s := p.status
-	switch {
-	case s != "":
-	case p.fetching:
+	if s == "" && p.fetching {
 		s = "Fetching models..."
-	default:
+	}
+	if s == "" {
 		s = "Ready"
 	}
 	if r := []rune(s); len(r) > 52 {

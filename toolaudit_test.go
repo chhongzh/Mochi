@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/cloudwego/eino/compose"
 )
@@ -117,7 +116,6 @@ func TestToolAuditMiddleware(t *testing.T) {
 	if ok, failed, running := a.counts(); ok != 1 || failed != 1 || running != 0 {
 		t.Errorf("counts = %d/%d/%d, want 1/1/0", ok, failed, running)
 	}
-	_ = time.Now()
 }
 
 // TestControllerToolAuditAccessor checks the controller exposes the audit and
