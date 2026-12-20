@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>mochi parity harness (deterministic)</title>
+<style>
+  body { margin: 0; background: #22211d; }
+  .disk { width: 280px; height: 280px; display: grid; place-items: center; border-radius: 50%; background: #f3efe6; }
+  .disk svg { width: 68%; height: 68%; overflow: visible; --bg: #f3efe6; --fg: #111; }
+  .login { width: 96px; height: 96px; display: grid; place-items: center; border-radius: 50%; background: #f3efe6; }
+  .login svg { width: 64px; height: 64px; overflow: visible; --bg: #f3efe6; --fg: #111; }
+  .row { display: flex; gap: 16px; padding: 16px; align-items: flex-end; }
+</style>
+</head>
+<body>
+<div class="row">
+  <div class="disk"><svg id="bot" role="img"></svg></div>
+  <div class="login"><svg id="bot64" role="img"></svg></div>
+</div>
+<script>
+// Deterministic shims installed BEFORE the replica scripts load: mulberry32
+// Math.random, virtual performance.now, manual requestAnimationFrame queue.
+// Mirrors harness/parity.mjs so results match the Go -frames parity mode.
+(() => {
+  const SEED = 12345;
+  let a = SEED >>> 0;
+  let randCount = 0;
+  Math.random = function () {
+    randCount++;
+    a = (a + 0x6D2B79F5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  let vnow = 0;
+  performance.now = () => vnow;
+  let rafQ = [];
+  window.requestAnimationFrame = (cb) => { rafQ.push(cb); return rafQ.length; };
+  window.cancelAnimationFrame = () => {};
+  window.__step = (dtMs) => {
+    vnow += dtMs;
+    const q = rafQ; rafQ = [];
+    for (const cb of q) cb(vnow);
+  };
+  window.__vnow = () => vnow;
+  window.__randCount = () => randCount;
+})();
+</script>
+<script src="/_ref/grok-icon-study/replica/geometry-data.js"></script>
+<script src="/_ref/grok-icon-study/replica/src/math.js"></script>
+<script src="/_ref/grok-icon-study/replica/src/tables.js"></script>
+<script src="/_ref/grok-icon-study/replica/src/pose.js"></script>
+<script src="/_ref/grok-icon-study/replica/src/tricks.js"></script>
+<script src="/_ref/grok-icon-study/replica/src/fx.js"></script>
+<script src="/_ref/grok-icon-study/replica/src/eyes.js"></script>
+<script src="/_ref/grok-icon-study/replica/src/character.js"></script>
+<script>
+  const shared = { mode: "onboarding", shape: "blob", color: "black", scheme: "light", loginWrap: true };
+  const bot = new GrokCharacter(document.getElementById("bot"), { ...shared, followPointer: false });
+  const bot64 = new GrokCharacter(document.getElementById("bot64"), { ...shared, sizePx: 64 });
+  window.__bots = [bot, bot64];
+  window.__bots.forEach((el) => { el.moodN = 1; el.setState("curious", { resetEyes: true }); });
+  window.__snapBot = (idx) => {
+    const R = window.GROK_GEO.Re;
+    const nums = (s) => ((s || "").match(/-?\d+(?:\.\d+)?(?:e[-+]?\d+)?/g) || []).map(Number);
+    const num = (el, a) => { const v = parseFloat(el.getAttribute(a)); return Number.isFinite(v) ? v : 0; };
+    const b = window.__bots[idx];
+    const svg = document.getElementById(idx === 0 ? "bot" : "bot64");
+    const ex = b.extras || {};
+    const eye = (el) => {
+      const n = nums(el.getAttribute("transform"));
+      const hidden = el.style.display === "none";
+      if (n.length >= 10) return { hidden, d: n[0], yj: n[1], mat: n.slice(2, 6), centroid: [-n[8], -n[9]] };
+      if (n.length >= 6) return { hidden, d: n[0], yj: n[1], mat: [n[2], 0, 0, n[3]], centroid: [-n[4], -n[5]] };
+      return { hidden, d: 0, yj: 0, mat: [0, 0, 0, 0], centroid: [0, 0] };
+    };
+    const g = b.group;
+    const gn = nums(g.getAttribute("transform"));
+    const vb = (svg.getAttribute("viewBox") || "").split(/\s+/).map(Number);
+    const fx = b.fx;
+    const ovDots = fx.dots.map((el) => {
+      if (el.style.display === "none") return null;
+      const n = nums(el.getAttribute("transform"));
+      return { X: n[0], Y: n[1], R: R * n[2], O: parseFloat(el.getAttribute("opacity")) };
+    });
+    const ovRings = fx.rings.map((el) => {
+      if (el.style.display === "none") return null;
+      const dash = el.getAttribute("stroke-dasharray");
+      let arc = -1;
+      if (dash != null) { const da = parseFloat(dash), dof = parseFloat(el.getAttribute("stroke-dashoffset") || "0"); arc = da > 0 ? 1 - dof / da : 0; }
+      return { X: num(el, "cx"), Y: num(el, "cy"), R: num(el, "r"), W: num(el, "stroke-width"), O: parseFloat(el.getAttribute("opacity")), Arc: arc };
+    });
+    const ovParts = fx.parts.map((el) => el.style.display === "none" ? null : ({ X: num(el, "cx"), Y: num(el, "cy"), R: num(el, "r"), O: parseFloat(el.getAttribute("opacity")) }));
+    const ovGlyphs = fx.glyphs.map((el, i) => {
+      if (el.style.display === "none") return null;
+      if (i === 0) { const n = nums(el.getAttribute("transform")); return { Kind: 0, TX: n[0], TY: n[1], Rot: n[2], Scale: n[3], O: parseFloat(el.getAttribute("opacity")), InkLen: 0 }; }
+      if (i === 1) return { Kind: 1, TX: 0, TY: 0, Rot: 0, Scale: 0, O: parseFloat(el.getAttribute("opacity")), InkLen: fx.ink.length };
+      const n = nums(el.getAttribute("transform"));
+      return { Kind: 2, TX: n[0], TY: n[1], Rot: n[2], Scale: n[7], O: parseFloat(el.getAttribute("opacity")), InkLen: 0 };
+    });
+    const badge = b.badge;
+    const badgeShown = badge.style.display !== "none";
+    const amt = Math.max(0, Math.min(1.4, b.notify.x));
+    let backParts = 0, trails = 0;
+    for (const ch of fx.back.children) {
+      if (ch.tagName === "linearGradient") continue;
+      if (ch.hasAttribute("data-trail")) { trails++; continue; }
+      backParts++;
+    }
+    const bodyD = b.body.getAttribute("d") || "";
+    return {
+      state: b.state, mode: b.mode, shape: b.shapeName,
+      eyeFrom: b.eyeFrom, eyeTo: b.eyeTo, eyeMorph: b.eyeMorph.x, blink: b.blink.x,
+      spin: b.spin.x, tx: b.tx.x, ty: b.ty.x, squash: b.squash.x,
+      gazeX: b.gazeX.x, gazeY: b.gazeY.x, overlay: b.overlay.x, overlayMix: b.overlayMix.x, overlayTurn: b.overlayTurn.x,
+      notify: b.notify.x, humDots: b.humDots.x, shapeSpring: b.shapeSpring.x, eyeScale: b.eyeScale.x,
+      ovSpin: b.ovSpin, winkAt: b.winkAt, winkEye: b.winkEye, recvDir: fx.recvDir,
+      emphasisBlend: b.emphasisBlend, randCount: window.__randCount(),
+      ovKind: b.ovKind || "", ovPrev: b.ovPrev || "", trickKind: b.trick ? b.trick.kind : "",
+      exHasTurn: ex.turn != null, exTurn: ex.turn ?? 0, exKr: ex.Kr ?? 0, exYi: ex.yi ?? 0, exKi: ex.ki ?? 0, exYr: ex.Yr ?? 0, exZr: ex.Zr ?? 0, exHop: ex.hop ?? 0,
+      hasHopAt: b.hopAt >= 0, hasSpinTurn: !!b.spinTurn, spinTurnX: b.spinTurn ? b.spinTurn.x : 0,
+      groupX: gn[0], groupY: gn[1], groupRot: gn[2], groupSX: gn[3], groupSY: gn[4],
+      opacity: parseFloat(g.style.opacity),
+      viewW: vb[2], zoom: 259 / vb[2], poseScale: b.pose.scale,
+      eyes: [eye(b.eyeEls[0]), eye(b.eyeEls[1])],
+      badgeAmt: badgeShown ? amt : 0, badgeX: badgeShown ? num(badge, "cx") : 0, badgeY: badgeShown ? num(badge, "cy") : 0,
+      ovAmount: Math.max(0, Math.min(1, b.overlay.x)), ovMix: Math.max(0, Math.min(1, b.overlayMix.x)),
+      particles: backParts + trails, confetti: backParts, ribbons: trails,
+      inkLen: fx.ink.length,
+      bodyKind: bodyD.startsWith("M") && bodyD.length > 0 ? "rawOrSpline" : "none",
+      bodyDHead: bodyD.slice(0, 40),
+      ov: { dots: ovDots, rings: ovRings, parts: ovParts, glyphs: ovGlyphs },
+    };
+  };
+  window.__rect = (idx) => {
+    const r = document.getElementById(idx === 0 ? "bot" : "bot64").getBoundingClientRect();
+    return { x: r.x, y: r.y, width: r.width, height: r.height };
+  };
+  // Runs FRAMES fixed-dt steps and returns snapshots (same shape as js_snap.json).
+  window.__runParity = (frames, dtMs, snapEvery = 1) => {
+    const snaps = [];
+    for (let f = 1; f <= frames; f++) {
+      window.__step(dtMs);
+      if (f % snapEvery === 0 || f === frames) snaps.push({ frame: f, big: window.__snapBot(0), small: window.__snapBot(1) });
+    }
+    return snaps;
+  };
+  window.__ready = true;
+</script>
+</body>
+</html>
