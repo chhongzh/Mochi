@@ -3,6 +3,7 @@
 *.test
 *.out
 _out/
+dist/
 
 # Local reference checkouts read by harness/
 _ref/
