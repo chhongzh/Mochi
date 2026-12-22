@@ -20,16 +20,6 @@ var logPath string
 // 5 MB, so the log stays small without a rotation dependency.
 const logMaxBytes = 5 << 20
 
-// defaultLogPath is where the app logs when -log is not given:
-// <user cache dir>/mochi/logs/mochi.log.
-func defaultLogPath() string {
-	dir, err := os.UserCacheDir()
-	if err != nil || dir == "" {
-		dir = os.TempDir()
-	}
-	return filepath.Join(dir, "mochi", "logs", "mochi.log")
-}
-
 func newLogEncoder() zapcore.Encoder {
 	encCfg := zap.NewProductionEncoderConfig()
 	encCfg.TimeKey = "ts"
@@ -45,30 +35,29 @@ func newStderrLogger() *zap.Logger {
 	return zap.New(core, zap.AddCaller())
 }
 
-// initLogging opens the log sink and installs the zap logger. path "-" or
-// "stderr" logs to stderr only; an empty path uses defaultLogPath. The
-// returned function flushes the logger and restores the previous one.
+// initLogging installs the zap logger. Empty, "-" and "stderr" log to stderr;
+// an explicit path logs to that file and rotates it at start-up. If the file
+// cannot be opened, the logger falls back to stderr, logPath reports "stderr",
+// and the error is returned. The returned function flushes the logger and
+// restores the previous one.
 func initLogging(path string) (func(), error) {
-	var ws zapcore.WriteSyncer
-	var f *os.File // owned file sink, closed by the cleanup
-	if path == "-" || path == "stderr" {
-		ws = zapcore.Lock(os.Stderr)
-		logPath = "stderr"
-	} else {
-		if path == "" {
-			path = defaultLogPath()
+	stderr := zapcore.Lock(os.Stderr)
+	ws := stderr
+	var f *os.File
+	var fileErr error
+	logPath = "stderr"
+	if path != "" && path != "-" && path != "stderr" {
+		fileErr = os.MkdirAll(filepath.Dir(path), 0o755)
+		if fileErr == nil {
+			rotateLog(path)
+			f, fileErr = os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 		}
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			return nil, err
+		if fileErr != nil {
+			f = nil
+		} else {
+			ws = zapcore.Lock(zapcore.AddSync(f))
+			logPath = path
 		}
-		rotateLog(path)
-		var err error
-		f, err = os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
-		if err != nil {
-			return nil, err
-		}
-		ws = zapcore.Lock(zapcore.AddSync(f))
-		logPath = path
 	}
 	core := zapcore.NewCore(newLogEncoder(), ws, zapcore.InfoLevel)
 	l := zap.New(core, zap.AddCaller(), zap.ErrorOutput(ws))
@@ -80,7 +69,7 @@ func initLogging(path string) (func(), error) {
 		if f != nil {
 			_ = f.Close()
 		}
-	}, nil
+	}, fileErr
 }
 
 func rotateLog(path string) {

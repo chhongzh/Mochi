@@ -88,10 +88,46 @@ func TestInitLoggingRotates(t *testing.T) {
 }
 
 func TestInitLoggingErrors(t *testing.T) {
-	if _, err := initLogging(t.TempDir()); err == nil {
+	cleanup, err := initLogging(t.TempDir())
+	if err == nil {
 		t.Error("initLogging on a directory returned nil error")
+	}
+	if logPath != "stderr" {
+		t.Errorf("logPath = %q after failed file open, want \"stderr\"", logPath)
 	}
 	if logger == nil {
 		t.Error("logger is nil after a failed init")
+	}
+	cleanup()
+}
+
+func TestInitLoggingDefaultsToStderr(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	origStderr := os.Stderr
+	os.Stderr = w
+	cleanup, err := initLogging("")
+	if err != nil {
+		os.Stderr = origStderr
+		t.Fatalf("initLogging: %v", err)
+	}
+	if logPath != "stderr" {
+		t.Errorf("logPath = %q, want stderr", logPath)
+	}
+	logger.Info("terminal line")
+	cleanup()
+	_ = w.Close()
+	os.Stderr = origStderr
+
+	buf := make([]byte, 4096)
+	n, err := r.Read(buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = r.Close()
+	if !strings.Contains(string(buf[:n]), "terminal line") {
+		t.Errorf("stderr missing the log line: %q", buf[:n])
 	}
 }

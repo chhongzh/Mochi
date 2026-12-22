@@ -46,7 +46,7 @@ go run . -ask "你好"        # send a prompt automatically
 | `-adkApp` / `-adkUser` / `-adkSession` | ADK ids, default `mochi` / `local` / `chat` |
 | `-ui` | Start with the settings panel open |
 | `-res SPEC` | `auto` or `WxH`, such as `1920x1080` |
-| `-log PATH` | Log file, default `<user cache dir>/mochi/logs/mochi.log` |
+| `-log PATH` | Log file; empty logs to stderr |
 | `-ask TEXT -askAt N` | Send a prompt at frame N |
 | `-shot PATH -shotAt N` | Save a PNG of frame N and exit |
 
@@ -59,6 +59,12 @@ go run . -ask "你好"        # send a prompt automatically
   endpoint. Registered tools are `request_get`, `requests_post`,
   `requests_put`, `requests_delete`, `bing_search`, `wikipedia_search` and
   `sequentialthinking`. There are no file or command tools.
+
+  `bing_search` prefers Brave's web results, falls back to Bing's RSS and HTML
+  pages, and switches to the Brave Search API when `BRAVE_API_KEY` is set. A
+  failing tool is returned to the model as an observation so the agent can try
+  another source; after two consecutive failures it is told to answer directly
+  and to mention that the tools are unavailable.
 - **ADK** (`-adk`): speaks the ADK `api_server` REST surface directly.
 - **Offline** (`-offline`): deterministic demo replies for screenshots and UI
   work.

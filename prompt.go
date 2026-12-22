@@ -46,6 +46,10 @@ type promptEditor struct {
 	imeEnd    int
 	composer  textinput.Composer
 
+	committed bool // a commit was applied during the current tick
+	sessions  int  // Composer sessions started, for start-up logging
+	direct    int  // direct-input insertions, for start-up logging
+
 	units   []promptUnit
 	totalW  float64 // committed text width, render px
 	scrollX float64 // horizontal scroll, render px
@@ -60,6 +64,7 @@ func newPromptEditor() *promptEditor {
 	e.composer.OnNewSession = e.onNewSession
 	e.composer.OnComposition = e.onComposition
 	e.composer.OnCommit = e.onCommit
+	e.composer.OnEndByUser = func() { logger.Debug("ime: session ended by user") }
 	return e
 }
 
@@ -109,12 +114,25 @@ func runeLen(r rune) int {
 func (e *promptEditor) str() string { return string(e.text) }
 
 func (e *promptEditor) onNewSession() *textinput.SessionOptions {
+	if !ebiten.IsFocused() {
+		// No session while the window cannot take keys: an IME target installed
+		// into an inactive window is never fed, and the composer would keep it
+		// open for good. Update asks again on the next tick.
+		logger.Debug("ime: session deferred, window not focused")
+		return nil
+	}
 	cb := runeToByte(e.text, e.caret)
 	s := e.str()
 	e.imeStart, e.imeEnd = 0, len(s)
 	var bounds image.Rectangle
 	if e.caretRect != nil {
 		bounds = e.caretRect()
+	}
+	e.sessions++
+	if e.sessions == 1 {
+		logger.Info("ime: session start", zap.Int("caret", e.caret), zap.Int("chars", len(e.text)), zap.Int("caret_x", bounds.Min.X), zap.Int("caret_y", bounds.Min.Y))
+	} else {
+		logger.Debug("ime: session start", zap.Int("n", e.sessions), zap.Int("caret", e.caret), zap.Int("chars", len(e.text)))
 	}
 	return &textinput.SessionOptions{
 		CaretBounds:     bounds,
@@ -124,51 +142,83 @@ func (e *promptEditor) onNewSession() *textinput.SessionOptions {
 }
 
 func (e *promptEditor) onComposition(c *textinput.Composition) {
+	prev := e.comp
 	e.comp = c.Text()
 	if e.comp == "" {
 		e.compSelLo, e.compSelHi = 0, 0
+		if prev != "" {
+			logger.Debug("ime: composition cleared", zap.Int("bytes", len(prev)))
+		}
 		return
 	}
 	e.compSelLo, e.compSelHi = c.SelectionRangeInBytes()
 	e.compSelLo = clampInt(e.compSelLo, 0, len(e.comp))
 	e.compSelHi = clampInt(e.compSelHi, 0, len(e.comp))
+	logger.Debug("ime: composition", zap.Int("bytes", len(e.comp)))
 }
 
 func (e *promptEditor) onCommit(c *textinput.Commit) {
+	e.committed = true
 	s := e.str()
 	if before, after := c.IsSurroundingTextReplaced(); before || after {
 		nb, na := c.SurroundingText()
 		newText := s[:e.imeStart] + nb + c.Text() + na + s[e.imeEnd:]
 		e.text = []rune(newText)
 		e.caret = byteToRune(e.text, e.imeStart+len(nb)+len(c.Text()))
+		logger.Debug("ime: commit", zap.Int("bytes", len(c.Text())), zap.Bool("replace", true))
 		return
 	}
 	cb := runeToByte(e.text, e.caret)
 	newText := s[:cb] + c.Text() + s[cb:]
 	e.text = []rune(newText)
 	e.caret = byteToRune(e.text, cb+len(c.Text()))
+	logger.Debug("ime: commit", zap.Int("bytes", len(c.Text())), zap.Bool("replace", false))
 }
 
 // update pumps one tick of IME events. When active is false (the debug panel
-// owns the keyboard) any live session is confirmed and closed. The result
-// reports whether the IME consumed this tick's input; when it did, the caller
-// must not also act on the keys.
+// owns the keyboard, or the window is unfocused) any live session is
+// confirmed and closed. The result reports whether the IME consumed this
+// tick's input; when it did, the caller must not also act on the keys.
 func (e *promptEditor) update(active bool) (handled bool) {
+	e.committed = false
 	if !active {
 		e.composer.Confirm()
 		return false
 	}
 	handled, err := e.composer.Update()
 	if err != nil {
-		logger.Error("textinput: update", zap.Error(err))
+		logger.Error("ime: composer update", zap.Error(err))
 	}
 	return handled
+}
+
+// typeRunes inserts plain keyboard input at the caret. It backs direct typing
+// when the IME session is not receiving keys (start-up before the window is
+// active, or a platform that delivers text through Ebitengine's char stream).
+func (e *promptEditor) typeRunes(rs []rune) {
+	if len(rs) == 0 {
+		return
+	}
+	s := string(rs)
+	cb := runeToByte(e.text, e.caret)
+	txt := e.str()
+	e.text = []rune(txt[:cb] + s + txt[cb:])
+	e.caret = byteToRune(e.text, cb+len(s))
+	e.direct++
+	if e.direct == 1 {
+		logger.Info("ime: direct input fallback", zap.Int("chars", len(rs)))
+	} else {
+		logger.Debug("ime: direct input", zap.Int("chars", len(rs)))
+	}
 }
 
 // confirm ends any IME session first, committing an in-progress composition,
 // as every caller-driven edit must (the session's captured bounds would go
 // stale otherwise).
-func (e *promptEditor) confirm() { e.composer.Confirm() }
+func (e *promptEditor) confirm() {
+	logger.Debug("ime: confirm")
+	e.composer.Confirm()
+}
 
 func (e *promptEditor) backspace() {
 	e.confirm()

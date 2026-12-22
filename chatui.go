@@ -80,6 +80,10 @@ type ChatApp struct {
 	windowSized bool // default window size applied on the first Layout
 	opts        chatAppOpts
 
+	focusKnown bool
+	winFocused bool
+	inputBuf   []rune // AppendInputChars scratch buffer
+
 	inputFace    *text.GoTextFace // prompt font at chatInputPx * view.scale
 	uiFace       *text.GoTextFace // settings button label at chatUIPx * view.scale
 	appliedScale float64          // view.scale the lyric player / inputFace were built for
@@ -233,8 +237,8 @@ func (a *ChatApp) overConfig(mx, my int) bool {
 }
 
 // drawConfigLink paints the settings link under the prompt box. It brightens
-// and underlines on hover, and stays bright while no endpoint is configured so
-// the way out of the guide reply is visible.
+// on hover, and stays bright while no endpoint is configured so the way out of
+// the guide reply is visible.
 func (a *ChatApp) drawConfigLink(screen *ebiten.Image) {
 	v := &a.view
 	x, y := v.X(configLinkX), v.Y(configLinkY)
@@ -256,10 +260,6 @@ func (a *ChatApp) drawConfigLink(screen *ebiten.Image) {
 	op.GeoM.Translate(x+w-lw, y+(h-(m.HAscent+m.HDescent))/2+m.HAscent)
 	op.ColorScale.ScaleWithColor(col)
 	text.Draw(screen, label, a.uiFace, op)
-	if a.configHover || a.ctrl.BackendName() == "unconfigured" {
-		uy := float32(y + (h+m.HAscent+m.HDescent)/2 + 1)
-		vector.StrokeLine(screen, float32(x+w-lw), uy, float32(x+w), uy, float32(math.Max(1, v.Len(1))), col, true)
-	}
 }
 
 // pokeBot hops, bursts confetti and shows a reaction face that holds briefly
@@ -360,14 +360,31 @@ func (a *ChatApp) Update() error {
 	}
 	a.updateCursorShape(mx, my, overBot)
 
+	focused := ebiten.IsFocused()
+	if !a.focusKnown || focused != a.winFocused {
+		a.focusKnown, a.winFocused = true, focused
+		logger.Info("ime: window focus", zap.Bool("focused", focused), zap.Int("frame", a.frame))
+	}
+
 	// The IME owns text entry; when it consumed the tick the prompt ignores
-	// Enter, Backspace and Esc so editing keys never leak into the chat.
+	// Enter, Backspace and Esc so editing keys never leak into the chat. The
+	// session is only held while the prompt owns the keyboard: starting one in
+	// a window that cannot take keys yet leaves a session the OS never feeds.
+	editing := !a.ui.focused && a.winFocused
 	imeHandled := false
-	if a.ui.focused {
-		// the debug panel owns the keyboard; release the IME session
-		a.editor.update(false)
-	} else {
+	if editing {
 		imeHandled = a.editor.update(true)
+		// Plain-keyboard fallback. Ebitengine's own char stream carries typed
+		// text whenever the IME session is not the active input target (the two
+		// share one first responder, so a key never reaches both). Drain it every
+		// tick so late characters cannot surface later, and apply it only when
+		// the IME left this tick untouched: a commit (even one whose key also
+		// passes through) or a live preedit means the composer already inserted
+		// it, and inserting the chars too would double the text.
+		a.inputBuf = ebiten.AppendInputChars(a.inputBuf[:0])
+		if !imeHandled && !a.editor.committed && a.editor.comp == "" {
+			a.editor.typeRunes(a.inputBuf)
+		}
 		if !imeHandled {
 			if inpututil.IsKeyJustPressed(ebiten.KeyBackspace) {
 				a.editor.backspace()
@@ -394,6 +411,11 @@ func (a *ChatApp) Update() error {
 				a.send(prompt)
 			}
 		}
+	} else {
+		// The debug panel owns the keyboard, or the window is unfocused;
+		// release the IME session and drop plain-keyboard input.
+		a.editor.update(false)
+		a.inputBuf = ebiten.AppendInputChars(a.inputBuf[:0])
 	}
 	if !imeHandled && inpututil.IsKeyJustPressed(ebiten.KeyEscape) {
 		return ebiten.Termination
