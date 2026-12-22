@@ -133,7 +133,7 @@ func main() {
 	shot := flag.String("shot", "", "chat mode: write a PNG screenshot to this path and exit after -shotAt frames")
 	shotAt := flag.Int("shotAt", 150, "chat mode: frame of the screenshot")
 	res := flag.String("res", "auto", "chat mode: render resolution, auto (window physical pixels) or WxH such as 1920x1080; the window/monitor scales the rendered frame")
-	logFile := flag.String("log", "", "zap log file path; empty writes to <user cache dir>/mochi/logs/mochi.log, \"stderr\" logs to stderr")
+	logFile := flag.String("log", "", "zap log file path; empty logs to stderr")
 	flag.Parse()
 
 	cleanupLog, logErr := initLogging(*logFile)
@@ -145,6 +145,7 @@ func main() {
 		defer cleanupLog()
 	}
 	logger.Info("mochi: start", zap.String("log", logPath), zap.Int("pid", os.Getpid()))
+	initNetwork()
 
 	geo := loadGeo()
 	ren := NewRenderer(geo)

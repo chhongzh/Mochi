@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -13,6 +14,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/cloudwego/eino/compose"
 )
 
 func TestBuildEinoBackendValidation(t *testing.T) {
@@ -231,6 +234,85 @@ func TestEinoBackendReActToolLoop(t *testing.T) {
 	}
 	if b2.ToolAudit() != b.ToolAudit() || len(b2.ToolAudit().snapshot()) != 1 {
 		t.Error("rebuilding with the previous audit did not preserve the entries")
+	}
+}
+
+// TestToolAuditMiddlewareFailureKeepsLoop verifies that a tool error becomes a
+// tool observation instead of aborting the ReAct loop, that consecutive
+// failures tell the model to answer directly, and that a success resets the
+// streak.
+func TestToolAuditMiddlewareFailureKeepsLoop(t *testing.T) {
+	a := newToolAudit()
+	guard := &toolFailureGuard{}
+	var notes []string
+	think := func(s string) { notes = append(notes, s) }
+
+	calls := 0
+	next := func(context.Context, *compose.ToolInput) (*compose.ToolOutput, error) {
+		calls++
+		if calls == 3 {
+			return &compose.ToolOutput{Result: "page text"}, nil
+		}
+		return nil, errors.New("page not found")
+	}
+	ep := toolAuditMiddlewareWithGuard(a, think, guard).Invokable(next)
+	input := &compose.ToolInput{Name: "wikipedia_search", Arguments: `{"query":"mochi"}`, CallID: "call_1"}
+	call := func() (*compose.ToolOutput, error) {
+		return ep(context.Background(), input)
+	}
+
+	// First failure: the model is told to try something else, not to give up.
+	out, err := call()
+	if err != nil || out == nil {
+		t.Fatalf("first failure returned (%v, %v), want a tool output and no error", out, err)
+	}
+	if !strings.Contains(out.Result, "wikipedia_search") || !strings.Contains(out.Result, "page not found") {
+		t.Errorf("first failure result = %q, want the tool name and error preview", out.Result)
+	}
+	if strings.Contains(out.Result, "停止调用任何工具") {
+		t.Errorf("first failure already tells the model to stop: %q", out.Result)
+	}
+
+	// Second consecutive failure: stop calling tools and answer directly.
+	out, err = call()
+	if err != nil || out == nil {
+		t.Fatalf("second failure returned (%v, %v), want a tool output and no error", out, err)
+	}
+	for _, want := range []string{"停止调用任何工具", "直接", "工具暂时不可用"} {
+		if !strings.Contains(out.Result, want) {
+			t.Errorf("second failure result = %q, want it to mention %q", out.Result, want)
+		}
+	}
+	if guard.current() != toolFailThreshold {
+		t.Errorf("guard streak = %d, want %d", guard.current(), toolFailThreshold)
+	}
+	if !slices.Contains(notes, "\n工具连续失败，改为直接回答\n") {
+		t.Errorf("thinking notes = %q, want the consecutive-failure line", notes)
+	}
+
+	// A success resets the streak and passes the output through unchanged.
+	out, err = call()
+	if err != nil || out == nil || out.Result != "page text" {
+		t.Fatalf("success returned (%v, %v), want the tool output", out, err)
+	}
+	if guard.current() != 0 {
+		t.Fatalf("guard streak after success = %d, want 0", guard.current())
+	}
+
+	// The next failure is the first of a new streak, not an immediate stop.
+	out, err = call()
+	if err != nil || out == nil {
+		t.Fatalf("failure after success returned (%v, %v), want a tool output and no error", out, err)
+	}
+	if strings.Contains(out.Result, "停止调用任何工具") {
+		t.Errorf("failure after success treats it as consecutive: %q", out.Result)
+	}
+	if guard.current() != 1 {
+		t.Errorf("guard streak after success then failure = %d, want 1", guard.current())
+	}
+
+	if ok, failed, running := a.counts(); ok != 1 || failed != 3 || running != 0 {
+		t.Errorf("audit counts = %d/%d/%d, want 1/3/0", ok, failed, running)
 	}
 }
 

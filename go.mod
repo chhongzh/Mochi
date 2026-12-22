@@ -12,7 +12,8 @@ require (
 	github.com/hajimehoshi/ebiten/v2 v2.10.7
 	go.uber.org/zap v1.28.0
 	golang.org/x/image v0.49.0
-	golang.org/x/net v0.41.0
+	golang.org/x/net v0.43.0
+	resty.dev/v3 v3.0.0-rc.4
 )
 
 require (

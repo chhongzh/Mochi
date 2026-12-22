@@ -199,7 +199,7 @@ func newADKBackend(base, app, user, session string) *adkBackend {
 		app:     app,
 		user:    user,
 		session: session,
-		client:  &http.Client{},
+		client:  newHTTPClient(0),
 	}
 }
 
@@ -522,7 +522,7 @@ func newOpenAIBackend(base, model, key string) *openAIBackend {
 		base:   normalizeLLMBase(base),
 		model:  model,
 		key:    key,
-		client: &http.Client{},
+		client: newHTTPClient(0),
 	}
 }
 

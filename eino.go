@@ -3,8 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
-	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -39,6 +39,44 @@ type einoBackend struct {
 	thinkMu  sync.Mutex
 	thinkGen int
 	think    func(string)
+
+	// fails counts consecutive tool failures within the current turn; a
+	// success resets it. Stream resets it so every user turn starts clean.
+	fails toolFailureGuard
+}
+
+// toolFailureGuard is a concurrency-safe consecutive-failure counter. Eino may
+// run tool calls concurrently, so the middleware touches it from several
+// goroutines.
+type toolFailureGuard struct {
+	mu     sync.Mutex
+	streak int
+}
+
+func (g *toolFailureGuard) reset() {
+	g.mu.Lock()
+	g.streak = 0
+	g.mu.Unlock()
+}
+
+// failed records a failure and returns the new consecutive-failure count.
+func (g *toolFailureGuard) failed() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.streak++
+	return g.streak
+}
+
+func (g *toolFailureGuard) succeeded() {
+	g.mu.Lock()
+	g.streak = 0
+	g.mu.Unlock()
+}
+
+func (g *toolFailureGuard) current() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.streak
 }
 
 func (b *einoBackend) emitThinking(s string) {
@@ -107,7 +145,7 @@ func buildEinoBackendWithAudit(base, model, key string, audit *toolAudit) (*eino
 		APIKey:     strings.TrimSpace(key),
 		BaseURL:    base,
 		Model:      model,
-		HTTPClient: &http.Client{},
+		HTTPClient: newHTTPClient(0),
 	})
 	if err != nil {
 		return nil, err
@@ -133,7 +171,7 @@ func buildEinoBackendWithAudit(base, model, key string, audit *toolAudit) (*eino
 			// Tools hit the network and sequentialthinking keeps per-call
 			// state; run them in order so parallel calls cannot interleave.
 			ExecuteSequentially: true,
-			ToolCallMiddlewares: []compose.ToolMiddleware{toolAuditMiddleware(audit, b.emitThinking)},
+			ToolCallMiddlewares: []compose.ToolMiddleware{toolAuditMiddlewareWithGuard(audit, b.emitThinking, &b.fails)},
 		},
 		MaxStep: 24,
 	})
@@ -176,10 +214,35 @@ func toolResultNote(name, result string, err error) string {
 	return name + " 执行完毕\n"
 }
 
+// toolFailThreshold is how many consecutive tool failures (no success in
+// between) the middleware tolerates before it tells the model to stop calling
+// tools. When a tool returns an error Eino aborts the whole ReAct stream, so
+// the middleware converts failures into observations and keeps the loop alive.
+const toolFailThreshold = 2
+
+// toolFailureResult is the observation the model sees instead of a tool error.
+// It names the failed tool, previews the error, and says what to do next.
+func toolFailureResult(name string, err error, streak int) string {
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "工具 %s 调用失败：%s。", name, contextPreview(err.Error(), 160))
+	if streak >= toolFailThreshold {
+		sb.WriteString("工具已经连续失败，请停止调用任何工具，直接根据已有知识回答用户；" +
+			"回答的第一句先简短告诉用户工具暂时不可用。")
+	} else {
+		sb.WriteString("可以换一个工具或调整参数再试；如果仍然不行，就根据已有知识直接回答用户。")
+	}
+	return sb.String()
+}
+
 // toolAuditMiddleware records each tool call in the audit log, logs it through
 // zap so the user can see what ran, and narrates it through think. think may be
-// nil.
+// nil. Failures are fed back to the agent as normal tool output so Eino keeps
+// the ReAct loop running instead of aborting the stream.
 func toolAuditMiddleware(a *toolAudit, think func(string)) compose.ToolMiddleware {
+	return toolAuditMiddlewareWithGuard(a, think, &toolFailureGuard{})
+}
+
+func toolAuditMiddlewareWithGuard(a *toolAudit, think func(string), guard *toolFailureGuard) compose.ToolMiddleware {
 	return compose.ToolMiddleware{
 		Invokable: func(next compose.InvokableToolEndpoint) compose.InvokableToolEndpoint {
 			return func(ctx context.Context, input *compose.ToolInput) (*compose.ToolOutput, error) {
@@ -208,10 +271,15 @@ func toolAuditMiddleware(a *toolAudit, think func(string)) compose.ToolMiddlewar
 				}
 				if err != nil {
 					logger.Warn("tool: failed", append(fields, zap.Error(err))...)
-				} else {
-					logger.Info("tool: result", fields...)
+					streak := guard.failed()
+					if streak >= toolFailThreshold && think != nil {
+						think("\n工具连续失败，改为直接回答\n")
+					}
+					return &compose.ToolOutput{Result: toolFailureResult(name, err, streak)}, nil
 				}
-				return out, err
+				guard.succeeded()
+				logger.Info("tool: result", fields...)
+				return out, nil
 			}
 		},
 	}
@@ -219,7 +287,7 @@ func toolAuditMiddleware(a *toolAudit, think func(string)) compose.ToolMiddlewar
 
 func einoTools(ctx context.Context) []tool.BaseTool {
 	var tools []tool.BaseTool
-	if kit, err := httprequest.NewToolKit(ctx, &httprequest.Config{}); err != nil {
+	if kit, err := httprequest.NewToolKit(ctx, &httprequest.Config{HttpClient: newHTTPClient(30 * time.Second)}); err != nil {
 		logger.Warn("eino: httprequest tools unavailable", zap.Error(err))
 	} else {
 		tools = append(tools, kit...)
@@ -252,6 +320,8 @@ func einoSystemPrompt(toolNames []string) string {
 }
 
 func (b *einoBackend) Stream(ctx context.Context, msgs []chatMsg) (<-chan chatEvent, error) {
+	// A new user turn starts with a clean failure streak.
+	b.fails.reset()
 	in := make([]*schema.Message, 0, len(msgs)+1)
 	in = append(in, schema.SystemMessage(einoSystemPrompt(b.toolNames)))
 	for _, m := range msgs {

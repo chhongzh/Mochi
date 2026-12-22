@@ -102,8 +102,9 @@ func TestToolAuditMiddleware(t *testing.T) {
 		return &compose.ToolOutput{Result: "partial"}, errors.New("connection refused")
 	}
 	ep = mw.Invokable(failNext)
-	if _, err := ep(context.Background(), &compose.ToolInput{Name: "duckduckgo_search", Arguments: `{"query":"go"}`, CallID: "c2"}); err == nil {
-		t.Fatal("failing tool returned nil error")
+	out, err = ep(context.Background(), &compose.ToolInput{Name: "duckduckgo_search", Arguments: `{"query":"go"}`, CallID: "c2"})
+	if err != nil || out == nil || !strings.Contains(out.Result, "connection refused") {
+		t.Fatalf("failing tool returned %+v, %v; want a failure observation and no error", out, err)
 	}
 	snap = a.snapshot()
 	if len(snap) != 2 || snap[0].Name != "duckduckgo_search" || snap[0].Running || !strings.Contains(snap[0].Err, "connection refused") || snap[0].Result != "partial" {
